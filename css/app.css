@@ -217,3 +217,19 @@ details.tbl > summary { min-height: 44px; display: flex; align-items: center; cu
 details.tbl > summary::-webkit-details-marker { display: none; }
 details.tbl > summary::before { content: ""; width: 6px; height: 6px; border-inline-end: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); margin-inline-end: 10px; transition: transform .15s; }
 details.tbl[open] > summary::before { transform: rotate(-135deg); }
+
+/* ---------- radar ---------- */
+:root { --rv-bg: #e9ebee; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --rv-bg: #202326; } }
+:root[data-theme="dark"] { --rv-bg: #202326; }
+#tab-radar .rv-summary { margin-top: 20px; min-height: 56px; }
+.rv-summary p { margin: 0 0 4px; color: var(--text-2); }
+.rv-summary .rv-big { font-size: 18px; line-height: 26px; color: var(--text); }
+.rv-summary b { font-weight: 500; color: var(--text); }
+.rv-plot { position: relative; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--rv-bg); min-height: 120px; }
+.rv-canvas { display: block; }
+.rv-plot .rv-msg { position: absolute; inset-inline: 12px; top: 12px; margin: 0; }
+.rv-controls { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.rv-slider { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; accent-color: var(--accent); direction: ltr; }
+.rv-time { white-space: nowrap; }
+.rv-reload { margin-top: 8px; }

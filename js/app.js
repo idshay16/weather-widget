@@ -1,6 +1,7 @@
 import * as L from './logic.js';
 import { parseLocation } from './location.js';
 import { chart, drawCharts, resetCharts } from './charts.js';
+import { showRadar, resetRadar } from './radar.js';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
   HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js';
 import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js';
@@ -34,7 +35,7 @@ const S = {
 function setLocation(loc, label = '') {
   const changed = !S.loc || S.loc.lat !== loc.lat || S.loc.lon !== loc.lon;
   S.loc = loc; S.label = label;
-  if (changed) { clearCache(); S.fc.clear(); S.en.clear(); S.coverage.clear(); S.verify = null; S.log = []; S.lastUpdate = null; S.sens = null; }
+  if (changed) { resetRadar(); clearCache(); S.fc.clear(); S.en.clear(); S.coverage.clear(); S.verify = null; S.log = []; S.lastUpdate = null; S.sens = null; }
   $('#loc-input').value = loc.lat + ', ' + loc.lon;
   $('#loc-label').value = label;
   $('#loc-msg').className = 'msg ok';
@@ -708,6 +709,7 @@ function renderAll() {
   $$('[data-win]').forEach(b => b.addEventListener('click', () => { S.win = +b.dataset.win; renderAll(); }));
   drawCharts();
   $('#export-csv').disabled = $('#export-json').disabled = !D;
+  if (!$('#tab-radar').hidden) showRadar($('#tab-radar'), S.loc);
 }
 
 function initTabs() {
@@ -715,7 +717,9 @@ function initTabs() {
   const show = btn => {
     tabs.forEach(t => { const on = t === btn; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $('#' + t.getAttribute('aria-controls')).hidden = !on; });
     btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-    drawCharts($('#' + btn.getAttribute('aria-controls')));
+    const panel = $('#' + btn.getAttribute('aria-controls'));
+    drawCharts(panel);
+    if (panel.id === 'tab-radar') showRadar(panel, S.loc);
   };
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => show(t));

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https://api.open-meteo.com https://ensemble-api.open-meteo.com https://previous-runs-api.open-meteo.com https://archive-api.open-meteo.com https://customer-api.open-meteo.com https://customer-ensemble-api.open-meteo.com https://customer-previous-runs-api.open-meteo.com https://customer-archive-api.open-meteo.com https://api.ims.gov.il">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tilecache.rainviewer.com; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https://api.open-meteo.com https://ensemble-api.open-meteo.com https://previous-runs-api.open-meteo.com https://archive-api.open-meteo.com https://customer-api.open-meteo.com https://customer-ensemble-api.open-meteo.com https://customer-previous-runs-api.open-meteo.com https://customer-archive-api.open-meteo.com https://api.ims.gov.il https://api.rainviewer.com">
 <meta name="color-scheme" content="light dark">
 <title>תחזית לנקודה</title>
 <link rel="stylesheet" href="css/app.css">
@@ -39,6 +39,7 @@
 </header>
   <nav class="tabs" role="tablist" aria-label="לשוניות">
     <button type="button" role="tab" id="tab-summary-btn" aria-controls="tab-summary" aria-selected="true">סיכום</button>
+    <button type="button" role="tab" aria-controls="tab-radar" aria-selected="false" tabindex="-1">מכ״ם</button>
     <button type="button" role="tab" aria-controls="tab-forecast" aria-selected="false" tabindex="-1">תחזית</button>
     <button type="button" role="tab" aria-controls="tab-ensemble" aria-selected="false" tabindex="-1">אנסמבל</button>
     <button type="button" role="tab" aria-controls="tab-fog" aria-selected="false" tabindex="-1">ערפל</button>
@@ -48,6 +49,7 @@
 
 <main class="wrap">
   <section id="tab-summary" role="tabpanel" aria-labelledby="tab-summary-btn"></section>
+  <section id="tab-radar" role="tabpanel" hidden></section>
   <section id="tab-forecast" role="tabpanel" hidden></section>
   <section id="tab-ensemble" role="tabpanel" hidden></section>
   <section id="tab-fog" role="tabpanel" hidden></section>
@@ -138,7 +140,7 @@
 
 <footer class="wrap foot">
   <p>נתוני מזג אוויר: <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo.com</a>, ברישיון <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer">CC BY 4.0</a>. ייחוס לאימות: ERA5 מ-Copernicus דרך Open-Meteo</p>
-  <p>הקואורדינטות והמפתחות לא נשלחים לשום מקום חוץ מה-API עצמו</p>
+  <p>הקואורדינטות והמפתחות לא נשלחים לשום מקום חוץ מ-Open-Meteo. ל-RainViewer נשלחים רק מספרי אריחי מפה, אזור של מאות ק״מ, ולא הנקודה. מכ״ם: <a href="https://www.rainviewer.com/" rel="noopener noreferrer">RainViewer</a></p>
 </footer>
 <script type="module" src="js/app.js"></script>
 </body>

@@ -109,3 +109,19 @@ There is no token, so only the 401 response is verified. Assumed structure:
 - First live verification (last 30 days, lead day 1, against ERA5): MAE of temperature was 0.7° for
   IFS HRES, 0.8° for ICON Seamless and Météo-France, 1.8° for GFS and 2.8° for GEM. This is one
   point and one month, against a weak reference, so it is no general ranking.
+
+## RainViewer radar (verified 2026-11-30)
+
+- `GET https://api.rainviewer.com/public/weather-maps.json` → `{host, radar:{past:[{time, path}], nowcast:[]}}`, `Access-Control-Allow-Origin: *`.
+  It lists 13 past frames, 10 minutes apart (2 hours). `nowcast` is empty: there is no forecast on the free tier.
+- Tiles: `{host}{path}/256/{z}/{x}/{y}/2/1_1.png`, with `Access-Control-Allow-Origin: *`, so canvas pixels are readable.
+  Zoom 8 returns a "Zoom Level Not Supported" image, so the app offers zoom 5–7.
+- Coverage: `{host}/v2/coverage/0/256/{z}/{x}/{y}/0/0_0.png`. Opaque means no coverage. Israel is covered from
+  Haifa to Eilat by one radar circle; Cyprus and Turkey are covered as well.
+- Privacy: requests carry only tile coordinates (at zoom 7 a tile is ~260 km), never the point.
+- Motion: echo masks on a ~4 km grid. Cells that show echo in ≥ 90% of frames are dropped as clutter, then the
+  best shift is found over 60-minute frame pairs (three pairs, weighted by match score). Browser test: a synthetic blob
+  moving east at 40 km/h is reported as east, 30–50 km/h, at zoom 5–7. On 2026-11-30 the real echoes over Cyprus
+  overlapped almost completely over 2 h (rain developing in place), and the app reported "barely moving". The
+  ECMWF 700 hPa wind there was ~15 km/h from the south, so a slow northward drift is plausible. This was not
+  verified on a fast-moving real system.

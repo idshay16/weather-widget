@@ -187,3 +187,31 @@ test('cumulative ensemble precipitation', () => {
   assert.deepEqual(c.map(x => x.p50), [1, 2, 3]);
   assert.equal(c[2].p90 >= c[2].p50, true);
 });
+
+test('radar: mercator helpers', () => {
+  const p = L.lonLatToPx(0, 0, 1);
+  assert.deepEqual([p.x, p.y], [256, 256]);
+  assert.ok(Math.abs(L.kmPerPx(0, 7) - 1.223) < 0.01);
+});
+
+function blob(w, h, cx, cy, r) {
+  const d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) d[(y * w + x) * 4 + 3] = 200;
+  return d;
+}
+
+test('radar: echo grid, shift, motion and nearest echo', () => {
+  const W = 120, H = 120;
+  const a = L.echoGrid(blob(W, H, 30, 60, 12), W, H, 3), b = L.echoGrid(blob(W, H, 48, 51, 12), W, H, 3);
+  assert.ok(a.n > 20);
+  const s = L.bestShift(a, b, 10);
+  assert.deepEqual([s.dx, s.dy], [6, -3]); // 18 px east, 9 px north at 3 px per cell
+  assert.ok(s.score > 0.8);
+  const m = L.motionFrom([s, s], 3, 30); // 1 km per px -> 3 km per cell
+  assert.equal(L.compassHe(m.bearing), 'צפון-מזרח'); // atan2(18, 9) = 63°, nearest 8-point bin is NE
+  assert.ok(Math.abs(m.kmh - Math.hypot(18, 9) * 2) < 0.5);
+  assert.equal(L.bestShift(L.echoGrid(new Uint8ClampedArray(W * H * 4), W, H, 3), b, 5), null, 'no echo: no motion');
+  const ne = L.nearestEcho(b, 2, 17); // point west of the blob
+  assert.equal(L.compassHe(ne.bearing), 'מזרח');
+  assert.equal(L.compassHe(0), 'צפון'); assert.equal(L.compassHe(225), 'דרום-מערב'); assert.equal(L.compassHe(350), 'צפון');
+});

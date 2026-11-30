@@ -116,3 +116,45 @@ export function respond(urlStr, { now = new Date(), headers = {} } = {}) {
   }
   return { status: 404, body: { error: true, reason: 'not mocked' } };
 }
+
+// ---------- RainViewer mock: a rain blob moving east at a known speed ----------
+import { deflateSync } from 'node:zlib';
+function crc32(buf) {
+  let c, crc = 0xffffffff;
+  for (let n = 0; n < buf.length; n++) { c = (crc ^ buf[n]) & 0xff; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crc = (crc >>> 8) ^ c; }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+  const td = Buffer.concat([Buffer.from(type), data]);
+  const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td));
+  return Buffer.concat([len, td, crc]);
+}
+export function pngRGBA(w, h, px) { // px(x, y) -> [r, g, b, a]
+  const raw = Buffer.alloc((w * 4 + 1) * h);
+  for (let y = 0; y < h; y++) { raw[y * (w * 4 + 1)] = 0; for (let x = 0; x < w; x++) { const [r, g, b, a] = px(x, y); raw.set([r, g, b, a], y * (w * 4 + 1) + 1 + x * 4); } }
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
+
+// Blob starts 60 km west of the point and moves east at `kmh`; frame i is 10*i minutes old→new.
+export function rainviewer(urlStr, { lat, lon, kmh = 40, frames = 13 } = {}) {
+  const u = new URL(urlStr);
+  const now = Math.floor(Date.now() / 600e3) * 600;
+  if (u.host === 'api.rainviewer.com') {
+    return { status: 200, type: 'application/json', body: JSON.stringify({ version: '2.0', host: 'https://tilecache.rainviewer.com',
+      radar: { past: Array.from({ length: frames }, (_, i) => ({ time: now - (frames - 1 - i) * 600, path: '/v2/radar/f' + i })), nowcast: [] }, satellite: { infrared: [] } }) };
+  }
+  const m = u.pathname.match(/^\/v2\/(radar\/f(\d+)|coverage\/0)\/256\/(\d+)\/(\d+)\/(\d+)\//);
+  if (!m) return { status: 404, type: 'text/plain', body: '' };
+  const coverage = !m[2], i = +m[2], z = +m[3], tx = +m[4], ty = +m[5];
+  const n = 256 * 2 ** z, kmpp = 40075.016 * Math.cos(lat * Math.PI / 180) / n;
+  const cx = (lon + 180) / 360 * n, cy = (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n;
+  const bx = cx + (-60 + kmh * (i * 10) / 60) / kmpp, by = cy, r = 25 / kmpp;
+  const png = pngRGBA(256, 256, (x, y) => {
+    if (coverage) return [0, 0, 0, 0];
+    const gx = tx * 256 + x, gy = ty * 256 + y;
+    return (gx - bx) ** 2 + (gy - by) ** 2 <= r * r ? [40, 120, 220, 220] : [0, 0, 0, 0];
+  });
+  return { status: 200, type: 'image/png', body: png };
+}

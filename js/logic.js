@@ -483,3 +483,85 @@ export function toCSV(rows) {
   const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
   return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
 }
+
+// ---------- radar motion ----------
+// Web Mercator pixel coordinates at zoom z (256 px tiles).
+export function lonLatToPx(lat, lon, z) {
+  const n = 256 * 2 ** z;
+  return { x: (lon + 180) / 360 * n, y: (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n };
+}
+export function kmPerPx(lat, z) { return 40075.016 * Math.cos(lat * Math.PI / 180) / (256 * 2 ** z); }
+
+// RGBA pixels -> coarse grid of cells that contain radar echo (a cell counts when >= minFrac of its pixels are opaque).
+export function echoGrid(data, w, h, cell = 3, minFrac = 0.3) {
+  const gw = Math.floor(w / cell), gh = Math.floor(h / cell), grid = new Uint8Array(gw * gh);
+  let n = 0;
+  const need = Math.max(1, Math.round(cell * cell * minFrac));
+  for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+    let c = 0;
+    for (let y = gy * cell; y < gy * cell + cell; y++) for (let x = gx * cell; x < gx * cell + cell; x++) if (data[(y * w + x) * 4 + 3] > 40) c++;
+    if (c >= need) { grid[gy * gw + gx] = 1; n++; }
+  }
+  return { grid, gw, gh, n };
+}
+
+// Shift (in cells) that best maps echoes of grid a onto grid b: b(x+dx, y+dy) ≈ a(x, y).
+// Score = overlap / sqrt(nA·nB), so 1 means a perfect match.
+export function bestShift(a, b, R) {
+  const { gw, gh } = a;
+  if (a.n < 8 || b.n < 8) return null;
+  const pts = [];
+  for (let i = 0; i < a.grid.length; i++) if (a.grid[i]) pts.push(i % gw, (i / gw) | 0);
+  let best = { dx: 0, dy: 0, hits: -1 };
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    let hits = 0;
+    for (let k = 0; k < pts.length; k += 2) {
+      const x = pts[k] + dx, y = pts[k + 1] + dy;
+      if (x >= 0 && y >= 0 && x < gw && y < gh && b.grid[y * gw + x]) hits++;
+    }
+    // prefer the smaller shift on ties, so noise does not invent motion
+    if (hits > best.hits || (hits === best.hits && dx * dx + dy * dy < best.dx * best.dx + best.dy * best.dy)) best = { dx, dy, hits };
+  }
+  return { dx: best.dx, dy: best.dy, score: best.hits / Math.sqrt(a.n * b.n) };
+}
+
+// Combine several frame-pair shifts (each over `minutes`) into one motion vector, weighted by match score.
+export function motionFrom(shifts, cellKm, minutes) {
+  const ok = shifts.filter(s => s && s.score >= 0.25);
+  if (!ok.length) return null;
+  const wsum = ok.reduce((s, x) => s + x.score, 0);
+  const dx = ok.reduce((s, x) => s + x.dx * x.score, 0) / wsum, dy = ok.reduce((s, x) => s + x.dy * x.score, 0) / wsum;
+  const km = Math.hypot(dx, dy) * cellKm;
+  return { dx, dy, kmh: km / (minutes / 60), bearing: (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360, score: wsum / ok.length, pairs: ok.length };
+}
+
+// Nearest echo cell to (cx, cy), in cells, with its bearing from the point (0 = north, clockwise).
+export function nearestEcho(g, cx, cy) {
+  let best = null;
+  for (let i = 0; i < g.grid.length; i++) {
+    if (!g.grid[i]) continue;
+    const x = i % g.gw, y = (i / g.gw) | 0, d = Math.hypot(x - cx, y - cy);
+    if (!best || d < best.d) best = { d, bearing: (Math.atan2(x - cx, -(y - cy)) * 180 / Math.PI + 360) % 360 };
+  }
+  return best;
+}
+
+const COMPASS = ['צפון', 'צפון-מזרח', 'מזרח', 'דרום-מזרח', 'דרום', 'דרום-מערב', 'מערב', 'צפון-מערב'];
+export function compassHe(bearing) { return COMPASS[Math.round(((bearing % 360) + 360) % 360 / 45) % 8]; }
+
+// Remove cells that show echo in nearly every frame (ground clutter, sea clutter, beam artefacts):
+// they do not move and would pull the matched shift toward zero.
+export function dropPersistent(grids, frac = 0.9) {
+  const ok = grids.filter(Boolean);
+  if (ok.length < 4) return grids;
+  const cnt = new Uint16Array(ok[0].grid.length);
+  for (const g of ok) for (let i = 0; i < g.grid.length; i++) cnt[i] += g.grid[i];
+  const lim = Math.ceil(ok.length * frac);
+  return grids.map(g => {
+    if (!g) return g;
+    const grid = g.grid.slice();
+    let n = 0;
+    for (let i = 0; i < grid.length; i++) { if (cnt[i] >= lim) grid[i] = 0; n += grid[i]; }
+    return { ...g, grid, n };
+  });
+}

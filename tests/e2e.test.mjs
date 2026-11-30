@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { createRequire } from 'node:module';
 const { chromium } = createRequire(import.meta.url)('playwright'); // pre-installed globally or via npm
-import { respond, NEUTRAL } from './mock.mjs';
+import { respond, rainviewer, NEUTRAL } from './mock.mjs';
 
 const root = new URL('..', import.meta.url).pathname;
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
@@ -35,6 +35,10 @@ async function page() {
     calls.push(req.url());
     const r = respond(req.url(), { headers: req.headers() });
     await route.fulfill({ status: r.status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(r.body) });
+  });
+  await ctx.route(/rainviewer\.com/, async route => {
+    const r = rainviewer(route.request().url(), { lat: NEUTRAL.lat, lon: NEUTRAL.lon, kmh: 40 });
+    await route.fulfill({ status: r.status, contentType: r.type, headers: { 'Access-Control-Allow-Origin': '*' }, body: r.body });
   });
   const p = await ctx.newPage();
   const errors = [];
@@ -127,6 +131,25 @@ test('import CSV by paste', async () => {
   await p.fill('#import-text', csv);
   await p.click('#import-go');
   assert.match(await p.textContent('#import-msg'), /נטען: icon_seamless/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('radar: moving rain is detected with direction and speed', async () => {
+  const { p, ctx, errors } = await page();
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await p.click('[aria-controls="tab-radar"]');
+  for (const z of [7, 6, 5]) {
+    await p.click(`#tab-radar [data-z="${z}"]`);
+    await p.waitForFunction(() => /נע לכיוון|כמעט לא זז|אין מספיק/.test(document.querySelector('#tab-radar .rv-summary').textContent), null, { timeout: 30000 });
+    const txt = await p.textContent('#tab-radar .rv-summary');
+    assert.match(txt, /נע לכיוון מזרח/, `zoom ${z}: ${txt}`);
+    const kmh = +txt.match(/בערך\s*(\d+)/)[1];
+    assert.ok(kmh >= 30 && kmh <= 50, `zoom ${z}: speed ${kmh} (true 40)`);
+    await shot(p, 'radar-z' + z);
+  }
+  assert.ok(await p.locator('#tab-radar canvas.rv-canvas').evaluate(c => c.width > 0));
   assert.deepEqual(errors, []);
   await ctx.close();
 });
