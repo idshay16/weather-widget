@@ -14,7 +14,7 @@ function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 10139
 // Temperature with a daily cycle; early-morning fog hours (03–06) on day 1 get saturated air.
 function synth(times, { offset = 0, seed = 1, step = 1, fog = true } = {}) {
   const r = rng(seed);
-  const o = { temperature_2m: [], relative_humidity_2m: [], dew_point_2m: [], precipitation: [], weather_code: [], visibility: [], wind_speed_10m: [], cloud_cover_low: [] };
+  const o = { temperature_2m: [], apparent_temperature: [], relative_humidity_2m: [], dew_point_2m: [], precipitation: [], weather_code: [], visibility: [], wind_speed_10m: [], cloud_cover_low: [] };
   times.forEach((t, i) => {
     const h = +t.slice(11, 13), day = Math.floor(i / 24);
     const on = i % step === 0;
@@ -23,6 +23,7 @@ function synth(times, { offset = 0, seed = 1, step = 1, fog = true } = {}) {
     const rain = day === 2 && h >= 10 && h <= 14 ? 0.4 + 2 * r() : 0;
     const dew = foggy ? T - 0.5 : T - 6;
     o.temperature_2m.push(on ? +T.toFixed(1) : null);
+    o.apparent_temperature.push(on ? +(T - (foggy ? 1 : 2.5)).toFixed(1) : null);
     o.dew_point_2m.push(on ? +dew.toFixed(1) : null);
     o.relative_humidity_2m.push(on ? (foggy ? 98 : 65) : null);
     o.precipitation.push(on ? +(rain * step).toFixed(1) : null);

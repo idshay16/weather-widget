@@ -3,7 +3,7 @@
 // dropped because it now asks for an API key), distance rings around the point,
 // animation, and an estimate of where the rain is moving.
 // What leaves the browser: tile coordinates of the area on screen (map and radar services), never the point itself.
-import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202611300749';
+import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202611300751';
 
 const MAPS_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const DEFAULT_Z = 7;

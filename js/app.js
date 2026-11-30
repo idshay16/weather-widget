@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202611300749';
-import { parseLocation } from './location.js?v=202611300749';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202611300749';
-import { showRadar, resetRadar } from './radar.js?v=202611300749';
-import { helpBtn, initHelp } from './help.js?v=202611300749';
+import * as L from './logic.js?v=202611300751';
+import { parseLocation } from './location.js?v=202611300751';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202611300751';
+import { showRadar, resetRadar } from './radar.js?v=202611300751';
+import { helpBtn, initHelp } from './help.js?v=202611300751';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300749';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300749';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300751';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300751';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -276,6 +276,10 @@ function compute() {
     const perFam = {};
     for (const s of raw) if (s.value != null) perFam[s.fam] = (perFam[s.fam] || 0) + 1;
     const c = L.consensus(raw.map(s => ({ ...s, weight: s.value == null ? 0 : tempW(s.fam, lead) / perFam[s.fam] })));
+    // "feels like": Open-Meteo's apparent temperature (heat index / wind chill from temperature, humidity, wind, sun),
+    // blended with the same family weights as the temperature
+    const fl = dets.map(d => { const j = at(d.m, t); return { v: j == null ? null : d.m.v.apparent_temperature?.[j] ?? null, w: tempW(d.fam, lead) }; }).filter(x => x.v != null);
+    const feels = fl.length ? L.weightedMedian(fl.map(x => x.v), fl.map(x => x.w)) : null;
     // ensemble quantiles, family-weighted
     const ev = [], ew = [], pv = [], pw = [];
     for (const [k, mem] of pool.members) {
@@ -300,7 +304,7 @@ function compute() {
     if (pool.members.size) { let w = 0, h = 0; for (const [k, mem] of pool.members) { const x = L.memberFog(mem, i, S.fog); if (x == null) continue; const mw = memberW(k, () => 1); w += mw; h += x * mw; } fe = w ? 100 * h / w : null; }
     const wsum = pw.reduce((s, w) => s + w, 0);
     return {
-      t, lead, c, ens, range,
+      t, lead, c, ens, range, feels,
       pq: pv.length ? { p50: L.weightedQuantile(pv, pw, 0.5), p90: L.weightedQuantile(pv, pw, 0.9) } : null,
       rain: RAIN_THRESHOLDS.map(th => (pv.length ? 100 * pv.reduce((s, v, k) => s + (v >= th ? pw[k] : 0), 0) / wsum : null)),
       gust: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_gusts_10m?.[j]; })),
@@ -379,6 +383,7 @@ function tempChartCfg(rows, withModels) {
     const r = rows[i];
     return [{ name: 'משולבת', cls: 's-main', type: 'line', value: r.c ? fT(r.c.value) : null },
       { name: 'טווח סביר', cls: 's-band', value: r.range ? fT(r.range.lo) + '–' + fT(r.range.hi) : null },
+      { name: 'מרגיש כמו', value: r.feels != null ? fT(r.feels) : null },
       { name: 'הסכמה', value: r.c?.agreement ? AGREE[r.c.agreement].replace('הסכמה ', '') : null }];
   };
   return { times: rows.map(r => r.t), height: withModels ? 240 : 210, y: { fmt: fT, minSpan: 4 }, series, tip, label: 'טמפרטורה' };
@@ -474,6 +479,7 @@ function renderSummary(D) {
       <div class="lead-main">
         <div class="sec-head"><div class="eyebrow">${now ? esc(timeLabel(now.t)) : ''}</div>${helpBtn('summary')}</div>
         <div class="big">${now?.c ? bdi(n1(now.c.value) + '°', true) : '–'}</div>
+        ${now?.feels != null ? `<div class="feels">מרגיש כמו <b>${bdi(n1(now.feels) + '°', true)}</b></div>` : ''}
         <div class="sub">${now?.c ? 'בין ' + bdi(n1(lo) + '° ל-' + n1(hi) + '°') : ''} ${now?.c ? agreeTag(now.c.agreement) : ''}</div>
         <div class="muted small">${now?.c ? how : ''}</div>
       </div>
@@ -707,7 +713,7 @@ function exportRows() {
   const D = compute();
   if (!D) return [];
   return D.rows.map(r => {
-    const o = { time: r.t, timezone: D.tz, consensus_temp: r.c?.value ?? null, models_min: r.c?.min ?? null, models_max: r.c?.max ?? null,
+    const o = { time: r.t, timezone: D.tz, consensus_temp: r.c?.value ?? null, feels_like: r.feels ?? null, models_min: r.c?.min ?? null, models_max: r.c?.max ?? null,
       agreement: r.c?.agreement ?? null, ens_p10: r.ens?.p10 ?? null, ens_p50: r.ens?.p50 ?? null, ens_p90: r.ens?.p90 ?? null,
       rain_p_0_1: r.rain[0], rain_p_1: r.rain[1], rain_p_5: r.rain[2], precip_median: r.precDet, fog_prob: r.fog, fog_prob_models: r.fogDet, fog_prob_ensemble: r.fogEns };
     for (const [id, m] of S.fc) { const j = at(prep(m), r.t); o['t_' + id] = j == null ? null : m.v.temperature_2m?.[j] ?? null; }

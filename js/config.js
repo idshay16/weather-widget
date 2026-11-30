@@ -32,7 +32,7 @@ export const ENSEMBLE_MODELS = [
   { key: 'access_ens', label: 'ACCESS-GE', family: 'bom', ids: ['bom_access_global_ensemble'], optional: true },
 ];
 
-export const FORECAST_VARS = ['temperature_2m', 'relative_humidity_2m', 'dew_point_2m', 'precipitation', 'rain', 'snowfall',
+export const FORECAST_VARS = ['temperature_2m', 'apparent_temperature', 'relative_humidity_2m', 'dew_point_2m', 'precipitation', 'rain', 'snowfall',
   'weather_code', 'cloud_cover', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high', 'visibility', 'wind_speed_10m',
   'wind_direction_10m', 'wind_gusts_10m', 'pressure_msl', 'freezing_level_height', 'cape', 'shortwave_radiation', 'is_day',
   'precipitation_probability',
