@@ -29,7 +29,7 @@ const S = {
   fc: new Map(), en: new Map(), log: [], coverage: new Map(), // per location, memory only
   invalid: new Set(store.get('invalidModels') || []), enIds: store.get('ensembleIds') || {},
   fog: { ...L.FOG_DEFAULTS }, verify: null, auto: true, verifying: false, win: 48, lastUpdate: null, busy: false,
-  imported: [], open: new Set(), status: null,
+  imported: [], open: new Set(), status: null, avail: 0,
 };
 
 // ---------- location ----------
@@ -501,9 +501,19 @@ function emptyState() {
 }
 
 function winName(h) { return h === 24 ? '24 השעות' : h === 48 ? 'יומיים' : h === 72 ? '3 הימים' : 'שבוע'; }
+// Hours from now that actually have a forecast (the fetched days start at midnight, so less than days × 24).
+function availHours(D) {
+  if (!D) return 0;
+  const { keys, stale } = L.windowKeys(D.times, D.tz, 'all');
+  if (stale) return 0;
+  const set = new Set(keys);
+  return D.rows.filter(r => set.has(r.t) && r.c).length;
+}
+// Only ranges that are fully covered by fetched data (one hour of slack); at least the shortest one.
 function winControl() {
-  const opts = [24, 48, 72, 168].filter(h => h <= S.forecastDays * 24);
-  if (S.win > S.forecastDays * 24) S.win = opts[opts.length - 1];
+  const opts = [24, 48, 72, 168].filter(h => h <= S.avail + 1);
+  if (!opts.length) opts.push(24);
+  if (!opts.includes(S.win)) S.win = opts[opts.length - 1];
   return `<div class="seg" role="group" aria-label="כמה זמן קדימה">${opts.map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 168 ? 'שבוע' : h === 24 ? 'יום' : h === 48 ? 'יומיים' : '3 ימים'}</button>`).join('')}</div>`;
 }
 function lastValid(times, a) { if (!a) return null; for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return times[i]; return null; }
@@ -726,6 +736,8 @@ function saveKeys() {
 // ---------- wiring ----------
 function renderAll() {
   const D = compute();
+  S.avail = availHours(D);
+  if (S.avail && ![24, 48, 72, 168].filter(h => h <= S.avail + 1).includes(S.win)) S.win = [24, 48, 72, 168].filter(h => h <= S.avail + 1).pop() || 24;
   resetCharts();
   renderSummary(D); renderModels(D); renderVerify(); renderLog();
   $$('details[data-fold]').forEach(d => d.addEventListener('toggle', () => { d.open ? S.open.add(d.dataset.fold) : S.open.delete(d.dataset.fold); if (d.open) drawCharts(d); }));

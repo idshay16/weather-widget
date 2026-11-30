@@ -178,3 +178,22 @@ test('radar: falls back to OpenStreetMap when CARTO is blocked', async () => {
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('range buttons only offer what the fetched data covers', async () => {
+  const { p, ctx, errors } = await page();
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await done(p);
+  const labels = await p.$$eval('#tab-summary [data-win]', bs => bs.map(b => +b.dataset.win));
+  const avail = await p.evaluate(() => {
+    const hours = [...document.querySelectorAll('#tab-summary .table-wrap tbody tr')].length; // table shows the selected window
+    return hours;
+  });
+  const now = new Date(), msToMidnight3 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 3) - now.getTime();
+  const maxHours = msToMidnight3 / 3.6e6 + 2; // 3 fetched days end at midnight (+ timezone slack)
+  assert.ok(labels.length >= 1 && labels.every(h => h <= maxHours + 1), `offered ${labels} with ~${Math.round(maxHours)} h of data`);
+  assert.ok(!labels.includes(168), 'no week with 3 days fetched');
+  assert.ok(avail > 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
