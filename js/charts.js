@@ -26,8 +26,6 @@ function niceStep(range, target) {
 }
 
 const DAY = new Intl.DateTimeFormat('he-IL', { weekday: 'short', timeZone: 'UTC' });
-// Short weekday letter + date, e.g. "ג׳ 1/12". Drawn left-to-right inside the time axis.
-function dayLabel(t) { return DAY.format(new Date(t + ':00Z')).replace(/^יום\s*/, '') + ' ' + +t.slice(8, 10) + '/' + +t.slice(5, 7); }
 
 function el(name, attrs, parent) {
   const e = document.createElementNS(NS, name);
@@ -77,25 +75,45 @@ function draw(fig) {
     const t = el('text', { x: pad.l - 6, y: y(v) + 4, 'text-anchor': 'end', class: 'cf-tick' }, svg);
     t.textContent = fmt(v);
   }
-  // x: day boundaries labeled, hour ticks where there is room
+  // x: day boundaries labeled, hour ticks where there is room. Day labels are placed first; an hour label that
+  // would touch any placed label is skipped. Date and weekday are separate text elements, so the bidi algorithm
+  // cannot reorder them ("1/12" then "ג׳" to its right reads "ג׳ 1/12" right to left).
   const hourEvery = slot * 6 >= 28 ? 6 : slot * 12 >= 28 ? 12 : 0;
-  let lastLabelX = -Infinity;
-  cfg.times.forEach((t, i) => {
-    const h = +t.slice(11, 13), xi = pad.l + slot * i;
-    if (h === 0) {
-      el('line', { x1: xi, x2: xi, y1: pad.t, y2: pad.t + ph, class: 'cf-day' }, svg);
-      const room = xi + 52 < W - pad.r; // near the right edge the label goes left of the line
-      if (xi - lastLabelX > 64 && (room || xi - 52 > pad.l)) {
-        const tx = el('text', { x: room ? xi + 4 : xi - 4, y: H - 8, 'text-anchor': room ? 'start' : 'end', class: 'cf-tick cf-daylabel' }, svg);
-        tx.textContent = dayLabel(t);
-        lastLabelX = xi;
+  const placed = [];
+  const free = (x1, x2) => x1 >= pad.l - 2 && x2 <= W - 2 && placed.every(([a, b]) => x2 + 6 < a || x1 > b + 6);
+  const dayLabelAt = (t, xi, preferRight) => {
+    const date = el('text', { x: 0, y: H - 8, class: 'cf-tick cf-daylabel' }, svg);
+    date.textContent = +t.slice(8, 10) + '/' + +t.slice(5, 7);
+    const wd = el('text', { x: 0, y: H - 8, class: 'cf-tick cf-daylabel' }, svg);
+    wd.textContent = DAY.format(new Date(t + ':00Z')).replace(/^יום\s*/, '');
+    const dw = date.getComputedTextLength() || 26, ww = wd.getComputedTextLength() || 12, total = dw + 4 + ww;
+    for (const x0 of preferRight ? [xi + 4, xi - 4 - total] : [xi - 4 - total, xi + 4]) {
+      if (free(x0, x0 + total)) {
+        date.setAttribute('x', x0); wd.setAttribute('x', x0 + dw + 4);
+        placed.push([x0, x0 + total]);
+        return true;
       }
-    } else if (hourEvery && h % hourEvery === 0 && xi - lastLabelX > 56) {
-      const tx = el('text', { x: xi, y: H - 8, 'text-anchor': 'middle', class: 'cf-tick cf-muted' }, svg);
-      tx.textContent = String(h).padStart(2, '0');
     }
+    date.remove(); wd.remove();
+    return false;
+  };
+  let anyDay = false;
+  cfg.times.forEach((t, i) => {
+    if (+t.slice(11, 13) !== 0) return;
+    const xi = pad.l + slot * i;
+    el('line', { x1: xi, x2: xi, y1: pad.t, y2: pad.t + ph, class: 'cf-day' }, svg);
+    anyDay = dayLabelAt(t, xi, true) || anyDay;
   });
-  if (lastLabelX === -Infinity && n) { const tx = el('text', { x: pad.l + 2, y: H - 8, class: 'cf-tick cf-daylabel' }, svg); tx.textContent = dayLabel(cfg.times[0]); }
+  if (!anyDay && n) dayLabelAt(cfg.times[0], pad.l - 2, true);
+  if (hourEvery) cfg.times.forEach((t, i) => {
+    const h = +t.slice(11, 13);
+    if (h === 0 || h % hourEvery) return;
+    const xi = pad.l + slot * i;
+    if (!free(xi - 9, xi + 9)) return;
+    placed.push([xi - 9, xi + 9]);
+    const tx = el('text', { x: xi, y: H - 8, 'text-anchor': 'middle', class: 'cf-tick cf-muted' }, svg);
+    tx.textContent = String(h).padStart(2, '0');
+  });
 
   for (const r of cfg.y?.refs || []) {
     el('line', { x1: pad.l, x2: W - pad.r, y1: y(r.v), y2: y(r.v), class: 'cf-ref' }, svg);

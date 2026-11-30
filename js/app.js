@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202611300743';
-import { parseLocation } from './location.js?v=202611300743';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202611300743';
-import { showRadar, resetRadar } from './radar.js?v=202611300743';
-import { helpBtn, initHelp } from './help.js?v=202611300743';
+import * as L from './logic.js?v=202611300746';
+import { parseLocation } from './location.js?v=202611300746';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202611300746';
+import { showRadar, resetRadar } from './radar.js?v=202611300746';
+import { helpBtn, initHelp } from './help.js?v=202611300746';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300743';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300743';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300746';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300746';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -401,7 +401,7 @@ function rainProbCfg(rows) {
 function fogCfg(rows) {
   return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: fPct, refs: [{ v: 30 }, { v: 60 }] },
     series: [{ name: 'סיכוי לערפל', type: 'bars', cls: 's-fog', vals: rows.map(r => r.fog ?? null) }],
-    tip: i => { const r = rows[i]; return [{ name: 'סיכוי משולב', cls: 's-fog', value: r.fog == null ? null : fPct(r.fog) }, { name: 'מודלים שמסמנים', value: r.fogN ? r.fogModels + ' מתוך ' + r.fogN : null }, { name: 'ריצות אנסמבל', value: r.fogEns == null ? null : fPct(r.fogEns) }]; },
+    tip: i => { const r = rows[i]; return [{ name: 'סיכוי משולב', cls: 's-fog', value: r.fog == null ? null : fPct(r.fog) }, { name: 'מודלים שמסמנים', value: r.fogN ? r.fogModels + '/' + r.fogN : null }, { name: 'ריצות אנסמבל', value: r.fogEns == null ? null : fPct(r.fogEns) }]; },
     label: 'סיכוי לערפל' };
 }
 
