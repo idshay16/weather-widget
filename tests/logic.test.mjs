@@ -256,3 +256,35 @@ test('rain weights need observed rain and favour lower Brier', () => {
   const wet = L.rainWeights({ a: { n: 100, events: 20, brier: 0.02 }, b: { n: 100, events: 20, brier: 0.08 } });
   assert.equal(wet.enough, true); assert.ok(wet.w.a > 1 && wet.w.b < 1 && wet.w.b > 0.5);
 });
+
+test('fog probability: literature-shaped cases', () => {
+  const H = 6, arr = x => Array(H).fill(x);
+  const base = { temperature_2m: arr(10), dew_point_2m: arr(9.7), relative_humidity_2m: arr(98), wind_speed_10m: arr(4),
+    temperature_925hPa: arr(13), temperature_850hPa: arr(12), wind_speed_850hPa: arr(10), cloud_cover_mid: arr(0), cloud_cover_high: arr(10),
+    is_day: arr(0), precipitation: arr(0.3), weather_code: arr(1), visibility: arr(20000) };
+  const ideal = L.fogProb(L.fogFeatures(base, 5));
+  assert.ok(ideal.p > 85, 'saturated calm clear night with inversion: ' + ideal.p);
+  const satOnly = L.fogProb(L.fogFeatures({ temperature_2m: arr(10), dew_point_2m: arr(9.7), relative_humidity_2m: arr(98) }, 5));
+  assert.ok(satOnly.p > 10 && satOnly.p < 40, 'saturation alone: ' + satOnly.p);
+  const dry = L.fogProb(L.fogFeatures({ ...base, dew_point_2m: arr(2), relative_humidity_2m: arr(58), temperature_925hPa: arr(8) }, 5));
+  assert.ok(dry.p < 8, 'dry night: ' + dry.p);
+  const windy = L.fogProb(L.fogFeatures({ ...base, wind_speed_10m: arr(30) }, 5));
+  assert.ok(windy.p < ideal.p - 20, 'strong wind lowers it');
+  const direct = L.fogProb(L.fogFeatures({ ...base, weather_code: arr(45), temperature_925hPa: arr(10) }, 5));
+  assert.ok(direct.p > 90);
+  // FSI = 4*10 - 2*(12 + 9.7) + 10/1.852 ≈ 2.0 -> high risk
+  assert.ok(Math.abs(L.fogFeatures(base, 5).fsi - 2.0) < 0.1);
+  assert.equal(L.fogFeatures({}, 0), null);
+});
+
+test('fog timing widens onset and clearing', () => {
+  assert.deepEqual(L.fogTiming([0, 0, 80, 0, 0]), [40, 60, 80, 60, 40]);
+  assert.deepEqual(L.fogTiming([null, 50]), [37.5, 50]);
+});
+
+test('ensemble member fog rule', () => {
+  const m = { temperature_2m: [10, 10], dew_point_2m: [9.5, 5], relative_humidity_2m: [97, 70], wind_speed_10m: [3, 3], weather_code: [1, 45] };
+  assert.equal(L.memberFog(m, 0), 1);
+  assert.equal(L.memberFog(m, 1), 1, 'fog code');
+  assert.equal(L.memberFog({ temperature_2m: [10], dew_point_2m: [5], relative_humidity_2m: [70] }, 0), 0);
+});

@@ -644,3 +644,69 @@ export function rainWeights(stats, { minEvents = 5, k = 0.5 } = {}) {
   const m = ids.reduce((s, id) => s + inv[id], 0) / ids.length;
   return { enough: true, events, w: Object.fromEntries(ids.map(id => [id, (1 - k) * inv[id] / m + k])) };
 }
+
+// ---------- fog probability (heuristic, from the forecasting literature; not fitted to observations) ----------
+// Features for model arrays v at hour i: dew-point depression, humidity, wind, a direct model signal
+// (code 45/48 or visibility < 1 km), low-level inversion (T925 − T2m), Fog Stability Index
+// FSI = 4·T − 2·(T850 + Td) + W850[kt] (low = risk), clear-sky night cooling, rain in the last 24 h,
+// and the depression shrinking over the last 3 h.
+export function fogFeatures(v, i, useVis = true) {
+  const g = k => (v[k] ? v[k][i] ?? null : null);
+  const t = g('temperature_2m'), td = g('dew_point_2m'), rh = g('relative_humidity_2m'), w = g('wind_speed_10m');
+  if (t == null || (td == null && rh == null)) return null;
+  const dd = td != null ? t - td : null;
+  const code = g('weather_code'), vis = useVis ? g('visibility') : null;
+  const t925 = g('temperature_925hPa'), t850 = g('temperature_850hPa'), w850 = g('wind_speed_850hPa');
+  const mid = g('cloud_cover_mid'), high = g('cloud_cover_high'), sw = g('shortwave_radiation'), isDay = g('is_day');
+  const night = isDay != null ? isDay === 0 : sw != null ? sw < 20 : null;
+  let rain24 = null;
+  if (v.precipitation) { rain24 = 0; for (let k = Math.max(0, i - 23); k <= i; k++) rain24 += v.precipitation[k] || 0; }
+  let trend = null; // positive = depression shrinking (air cooling toward saturation)
+  if (dd != null && i >= 3 && v.temperature_2m?.[i - 3] != null && v.dew_point_2m?.[i - 3] != null) trend = (v.temperature_2m[i - 3] - v.dew_point_2m[i - 3]) - dd;
+  return {
+    dd, rh, wind: w, direct: code === 45 || code === 48 || (vis != null && vis < 1000),
+    inversion: t925 != null ? t925 - t : null,
+    fsi: t850 != null && td != null ? 4 * t - 2 * (t850 + td) + (w850 != null ? w850 / 1.852 : 0) : null,
+    clearNight: night && mid != null && high != null ? (mid + high) / 2 < 30 : null,
+    rain24, trend,
+  };
+}
+
+const clamp01 = x => Math.max(0, Math.min(1, x));
+// Logistic combination. Coefficients chosen so that: a saturated, calm, clear night under an inversion → ~95%;
+// saturation alone → ~20%; a dry clear night (depression 8°) → ~5%. Missing inputs count as neutral (0).
+export function fogProb(f) {
+  if (!f) return null;
+  const parts = {
+    sat: f.dd != null ? clamp01((3 - f.dd) / 3) : f.rh != null ? clamp01((f.rh - 90) / 10) : 0,
+    humid: f.rh != null ? clamp01((f.rh - 85) / 15) : 0,
+    calm: f.wind != null ? (f.wind <= 7 ? 1 : f.wind >= 20 ? -1 : clamp01((15 - f.wind) / 8)) : 0,
+    inversion: f.inversion != null ? Math.max(-1, Math.min(1, f.inversion / 3)) : 0,
+    fsi: f.fsi != null ? clamp01((55 - f.fsi) / 24) : 0,
+    cooling: f.clearNight ? 1 : 0,
+    wet: f.rain24 != null && f.rain24 >= 1 ? 1 : 0,
+    trend: f.trend != null ? Math.max(-1, Math.min(1, f.trend / 2)) : 0,
+    direct: f.direct ? 1 : 0,
+  };
+  const z = -6 + 3 * parts.sat + 1.5 * parts.humid + 1.2 * parts.calm + 1 * parts.inversion + 1 * parts.fsi
+    + 0.8 * parts.cooling + 0.5 * parts.wet + 0.5 * parts.trend + 4.5 * parts.direct;
+  return { p: 100 / (1 + Math.exp(-z)), parts };
+}
+
+// Models tend to form fog too late and clear it too early: let each hour borrow from its neighbours.
+export function fogTiming(arr) {
+  return arr.map((v, i) => {
+    const n = k => (arr[i + k] == null ? 0 : arr[i + k]);
+    const m = Math.max(n(1) * 0.75, n(2) * 0.5, n(-1) * 0.75, n(-2) * 0.5);
+    return v == null ? (m > 0 ? m : null) : Math.max(v, m);
+  });
+}
+
+// One ensemble member at hour i: 1 if it saturates near the ground with light wind or the model signals fog.
+export function memberFog(m, i, th = FOG_DEFAULTS) {
+  const g = k => (m[k] ? m[k][i] ?? null : null);
+  const code = g('weather_code'), vis = g('visibility'), t = g('temperature_2m'), td = g('dew_point_2m'), rh = g('relative_humidity_2m'), w = g('wind_speed_10m');
+  if (code == null && vis == null && t == null) return null;
+  if (code === 45 || code === 48 || (vis != null && vis < 1000)) return 1;
+  return t != null && td != null && rh != null && t - td <= th.spread && rh >= th.rh && (w == null || w <= th.wind) ? 1 : 0;
+}

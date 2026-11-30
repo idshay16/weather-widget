@@ -157,3 +157,15 @@ so only mocked tiles were tested; a browser test covers the fallback.
   ensemble p10–p90 when that is wider. Its coverage on the test third is shown (target 80%).
 - Rain: ensemble members are weighted by their family's Brier score at 1 mm (lead 1), only with ≥ 5 rain hours.
 - Reference is ERA5 (~30 km). The weights learn to match ERA5 at the point, not a station.
+
+## Fog (heuristic, not calibrated)
+
+Per deterministic model and hour, `fogFeatures` + `fogProb` combine, in a logistic score: dew-point depression and
+humidity, 10 m wind, a direct signal (code 45/48 or visibility < 1 km), the inversion T925 − T2m, the Fog Stability
+Index FSI = 4·T − 2·(T850 + Td) + W850[kt] (low = risk, risk scaled from 55 down to 31), clear-sky night (mid+high
+cloud < 30%), rain ≥ 1 mm in the last 24 h, and the depression shrinking over 3 h. Coefficients are set from the
+literature's qualitative guidance so that a saturated calm clear night under an inversion gives ~95%, saturation alone
+~20% and a dry clear night ~5%. `fogTiming` lets each hour borrow 75% / 50% of its neighbours' value (models start fog
+late and clear it early). Ensembles add the weighted share of members saturating with light wind (or code 45/48).
+Shown value = 60% models + 40% ensemble. Not verified against fog observations (no airport near the user's points).
+The 925/850 hPa variables add three variables to each deterministic request.

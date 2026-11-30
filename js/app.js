@@ -24,7 +24,7 @@ const store = {
 
 const S = {
   loc: null, label: '', saved: [], tzOverride: '', elevation: '', noDownscale: false, cell: 'land',
-  forecastDays: 7, pastDays: 0,
+  forecastDays: 3, pastDays: 0,
   fcSel: new Set(FORECAST_MODELS.map(m => m.id)), enSel: new Set(ENSEMBLE_MODELS.filter(m => !m.optional).map(m => m.key)),
   fc: new Map(), en: new Map(), log: [], coverage: new Map(), // per location, memory only
   invalid: new Set(store.get('invalidModels') || []), enIds: store.get('ensembleIds') || {},
@@ -243,6 +243,17 @@ function hourUTC(t) {
   return new Date(Date.parse(t + ':00Z') - off * 1000).getUTCHours();
 }
 
+// Fog probability per model on its own time axis (timing-corrected), cached on the model object.
+function modelFog(id, m) {
+  if (!m._fog) {
+    const uv = useVisFor(id), p = [], parts = [];
+    for (let j = 0; j < m.times.length; j++) { const f = L.fogProb(L.fogFeatures(m.v, j, uv)); p.push(f ? f.p : null); parts.push(f ? f.parts : null); }
+    m._fog = { p: L.fogTiming(p), parts };
+  }
+  return m._fog;
+}
+const FOG_SIGNALS = { direct: 'המודל מסמן ערפל', sat: 'טמפרטורה קרובה לנקודת הטל', calm: 'רוח חלשה', inversion: 'אינברסיה (אוויר חם מעל)', fsi: 'מדד יציבות FSI נמוך', cooling: 'לילה בהיר', wet: 'גשם ב-24 השעות האחרונות', trend: 'מתקרר לכיוון רוויה' };
+
 function compute() {
   const ax = axis();
   if (!ax) return null;
@@ -284,7 +295,9 @@ function compute() {
     }
     const precDet = dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.precipitation?.[j] ?? null; }).filter(v => v != null).sort((a, b) => a - b);
     const probDet = dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.precipitation_probability?.[j] ?? null; }).filter(v => v != null);
-    const fogs = dets.map(d => { const j = at(d.m, t); return j == null ? null : L.fogIndex(d.m.v, j, S.fog, useVisFor(d.id)); }).filter(Boolean);
+    const fogs = dets.map(d => { const j = at(d.m, t), F = modelFog(d.id, d.m); return j == null || F.p[j] == null ? null : { p: F.p[j], parts: F.parts[j] }; }).filter(Boolean);
+    let fe = null; // ensemble: weighted share of members that saturate near the ground
+    if (pool.members.size) { let w = 0, h = 0; for (const [k, mem] of pool.members) { const x = L.memberFog(mem, i, S.fog); if (x == null) continue; const mw = memberW(k, () => 1); w += mw; h += x * mw; } fe = w ? 100 * h / w : null; }
     const wsum = pw.reduce((s, w) => s + w, 0);
     return {
       t, lead, c, ens, range,
@@ -293,8 +306,9 @@ function compute() {
       gust: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_gusts_10m?.[j]; })),
       dewSpread: L.mean(dets.map(d => { const j = at(d.m, t); const a = j == null ? null : d.m.v.temperature_2m?.[j], b = j == null ? null : d.m.v.dew_point_2m?.[j]; return a == null || b == null ? null : a - b; })),
       precDet: precDet.length ? L.quantile(precDet, .5) : null, probDet: probDet.length ? L.mean(probDet) : null,
-      fogDet: fogs.length ? Math.max(...fogs.map(f => f.score)) : null, fogSignals: [...new Set(fogs.flatMap(f => f.signals))],
-      fogEns: pool.members.size ? L.ensFogAt(pool, i, S.fog, true) : null,
+      fogDet: fogs.length ? L.mean(fogs.map(f => f.p)) : null, fogEns: fe,
+      fogModels: fogs.filter(f => f.p >= 30).length, fogN: fogs.length,
+      fogSignals: Object.keys(FOG_SIGNALS).filter(k => { const hot = fogs.filter(f => f.p >= 30); return hot.length && hot.filter(f => f.parts && f.parts[k] > 0.5).length >= hot.length / 2; }),
       wind: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_speed_10m?.[j]; })),
       vis: Math.min(...dets.filter(d => useVisFor(d.id)).map(d => { const j = at(d.m, t); const v = j == null ? null : d.m.v.visibility?.[j]; return v == null ? Infinity : v; })),
       rh: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.relative_humidity_2m?.[j]; })),
@@ -302,6 +316,8 @@ function compute() {
     };
   });
   for (const r of rows) if (!Number.isFinite(r.vis)) r.vis = null;
+  const ensT = L.fogTiming(rows.map(r => r.fogEns));
+  rows.forEach((r, k) => { r.fogEns = ensT[k]; r.fog = r.fogDet != null && r.fogEns != null ? 0.6 * r.fogDet + 0.4 * r.fogEns : r.fogDet ?? r.fogEns; });
   return { times, tz, rows, pool };
 }
 
@@ -382,9 +398,9 @@ function rainProbCfg(rows) {
 
 function fogCfg(rows) {
   return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: v => String(Math.round(v)), refs: [{ v: 30, label: 'אפשרי' }, { v: 60, label: 'סביר' }] },
-    series: [{ name: 'מדד ערפל', type: 'bars', cls: 's-fog', vals: rows.map(r => (r.fogDet == null && r.fogEns == null ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0))) }],
-    tip: i => { const r = rows[i]; return [{ name: 'דטרמיניסטי', cls: 's-fog', value: r.fogDet == null ? null : String(Math.round(r.fogDet)) }, { name: 'אנסמבל', cls: 's-fog', value: r.fogEns == null ? null : String(Math.round(r.fogEns)) }, { name: 'לחות', value: r.rh == null ? null : fPct(r.rh) }]; },
-    label: 'מדד ערפל' };
+    series: [{ name: 'סיכוי לערפל', type: 'bars', cls: 's-fog', vals: rows.map(r => r.fog ?? null) }],
+    tip: i => { const r = rows[i]; return [{ name: 'סיכוי משולב', cls: 's-fog', value: r.fog == null ? null : fPct(r.fog) }, { name: 'מודלים שמסמנים', value: r.fogN ? r.fogModels + ' מתוך ' + r.fogN : null }, { name: 'ריצות אנסמבל', value: r.fogEns == null ? null : fPct(r.fogEns) }]; },
+    label: 'סיכוי לערפל' };
 }
 
 function windCfg(rows) {
@@ -434,7 +450,7 @@ function sliceWindow(D, hours) {
 }
 
 function staleNote(stale) { return stale ? '<p class="msg warn">הנתונים ישנים. לחץ "רענן" למעלה</p>' : ''; }
-const fogOf = r => (r.fogDet == null && r.fogEns == null ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0));
+const fogOf = r => r.fog ?? null;
 
 function renderSummary(D) {
   const el = $('#tab-summary');
@@ -482,7 +498,9 @@ function emptyState() {
 }
 
 function winControl() {
-  return `<div class="seg" role="group" aria-label="כמה זמן קדימה">${[24, 48, 72, 168].map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 168 ? 'שבוע' : h === 24 ? 'יום' : h === 48 ? 'יומיים' : '3 ימים'}</button>`).join('')}</div>`;
+  const opts = [24, 48, 72, 168].filter(h => h <= S.forecastDays * 24);
+  if (S.win > S.forecastDays * 24) S.win = opts[opts.length - 1];
+  return `<div class="seg" role="group" aria-label="כמה זמן קדימה">${opts.map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 168 ? 'שבוע' : h === 24 ? 'יום' : h === 48 ? 'יומיים' : '3 ימים'}</button>`).join('')}</div>`;
 }
 function lastValid(times, a) { if (!a) return null; for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return times[i]; return null; }
 
@@ -504,8 +522,9 @@ function renderModels(D) {
   const perModel = { times: Wn.rows.map(r => r.t), height: 190, y: { min: 0, max: 100, fmt: fPct }, label: 'סיכוי לגשם לפי מודל',
     series: models.map(([key, m]) => ({ name: m.label, type: 'line', cls: clsOf(key), vals: Wn.rows.map(r => { const j = at(prep(m), r.t); return j == null ? null : L.rainProbAt(m, j, 1); }) })) };
   const steps = models.filter(([, m]) => m.step > 1).map(([, m]) => m.step);
-  const fogDefs = [...S.fc.entries()].map(([id, m]) => ({ name: m.label.replace(/^(ECMWF|DWD|NCEP|UK) /, '').replace(' Seamless', '').slice(0, 16), cls: 'c-fog', get: r => { const j = at(prep(m), r.t); const f = j == null ? null : L.fogIndex(m.v, j, S.fog, useVisFor(id)); return f ? f.score : null; } }));
+  const fogDefs = [...S.fc.entries()].map(([id, m]) => ({ name: m.label.replace(/^(ECMWF|DWD|NCEP|UK) /, '').replace(/ \(.*\)$/, '').slice(0, 16), cls: 'c-fog', get: r => { const j = at(prep(m), r.t); return j == null ? null : modelFog(id, m).p[j]; } }));
   if (S.en.size) fogDefs.push({ name: 'אנסמבל', cls: 'c-fog', get: r => r.fogEns });
+  const fogPeak = Wn.rows.reduce((b, r) => ((r.fog ?? -1) > (b?.fog ?? -1) ? r : b), null);
 
   el.innerHTML = `
     <div class="sec-head charts-head">${winControl()}${helpBtn('models')}</div>
@@ -517,23 +536,19 @@ function renderModels(D) {
     ${steps.length ? `<p class="muted small">חלק ממודלי האנסמבל מחשבים כל ${[...new Set(steps)].join(' או ')} שעות, ולכן הערך לשעה בודדת פחות מדויק</p>` : ''}
     ${block('רוח', 'קמ״ש, ממוצע המודלים', windCfg(Wn.rows))}
     ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
-    ${fold('fog', 'ערפל לפי מודל', `
-      <div class="sec-head"><p class="muted small">כהה יותר = מדד גבוה יותר. אפור = אין נתון${todayKey() >= ICON_VIS_CUTOFF ? '. ראות של ICON לא בשימוש' : ''}</p>${helpBtn('fog')}</div>
-      ${stripChart(Wn.rows, fogDefs, 'מדד ערפל לפי מודל')}
-      ${chart(spreadCfg(Wn.rows))}
-      <form class="grid-form" id="fog-form">
-        <label>פער טמפ׳–נקודת טל עד (°)<input type="number" step="0.1" name="spread" value="${S.fog.spread}" dir="ltr"></label>
-        <label>לחות מעל (%)<input type="number" step="1" name="rh" value="${S.fog.rh}" dir="ltr"></label>
-        <label>רוח עד (קמ״ש)<input type="number" step="1" name="wind" value="${S.fog.wind}" dir="ltr"></label>
-        <label>ענן נמוך מעל (%)<input type="number" step="5" name="lowCloud" value="${S.fog.lowCloud}" dir="ltr"></label>
-        <label>ראות מתחת ל (מ׳)<input type="number" step="100" name="vis" value="${S.fog.vis}" dir="ltr"></label>
-      </form>`)}
+    ${fold('fog', 'ערפל', `
+      <div class="sec-head"><p class="muted small">${fogPeak && fogPeak.fog >= 15
+        ? `השיא: ${bdi(pct(fogPeak.fog))} ב-${esc(timeLabel(fogPeak.t))}${fogPeak.fogSignals.length ? '. סימנים: ' + fogPeak.fogSignals.map(k => FOG_SIGNALS[k]).join(', ') : ''}`
+        : 'אין סימני ערפל בטווח'}</p>${helpBtn('fog')}</div>
+      ${block('סיכוי לערפל', 'שילוב של המודלים (60%) והאנסמבל (40%)', fogCfg(Wn.rows))}
+      <p class="muted small">לפי מודל: כהה יותר = סיכוי גבוה יותר, אפור = אין נתון${todayKey() >= ICON_VIS_CUTOFF ? '. ראות של ICON לא בשימוש' : ''}</p>
+      ${stripChart(Wn.rows, fogDefs, 'סיכוי לערפל לפי מודל')}
+      ${block('פער טמפרטורה מנקודת הטל', 'ממוצע המודלים. מתחת לקו האוויר קרוב לרוויה', spreadCfg(Wn.rows))}`)}
     ${fold('table', 'טבלה לפי מודל', `<div class="table-wrap"><table>
       <thead><tr><th>מודל</th><th>עכשיו</th><th>עד</th><th>גובה</th></tr></thead>
       <tbody>${[...S.fc.entries()].map(([id, m]) => { prep(m); const j = at(m, Wn.rows[0]?.t); const last = lastValid(m.times, m.v.temperature_2m); return `<tr><td>${esc(m.label)}</td><td>${bdi(n1(j == null ? null : m.v.temperature_2m?.[j]) + '°', true)}</td><td>${last ? esc(timeLabel(last)) : '–'}</td><td>${m.meta?.elevation != null ? bdi(n0(m.meta.elevation)) + ' מ׳' : '–'}</td></tr>`; }).join('')}
       ${models.map(([key, m]) => `<tr><td><span class="sw sw-line ${clsOf(key)}"></span> ${esc(m.label)}</td><td>${bdi(m.members.size)} ריצות</td><td>${m.step > 1 ? bdi(m.step) + ' ש׳' : '–'}</td><td>–</td></tr>`).join('')}</tbody>
     </table></div>`)}`;
-  $('#fog-form')?.addEventListener('change', e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { S.fog[e.target.name] = v; renderAll(); } });
 }
 
 // Collapsible section that remembers whether it was open across re-renders.
@@ -668,7 +683,7 @@ function exportRows() {
   return D.rows.map(r => {
     const o = { time: r.t, timezone: D.tz, consensus_temp: r.c?.value ?? null, models_min: r.c?.min ?? null, models_max: r.c?.max ?? null,
       agreement: r.c?.agreement ?? null, ens_p10: r.ens?.p10 ?? null, ens_p50: r.ens?.p50 ?? null, ens_p90: r.ens?.p90 ?? null,
-      rain_p_0_1: r.rain[0], rain_p_1: r.rain[1], rain_p_5: r.rain[2], precip_median: r.precDet, fog_index_det: r.fogDet, fog_index_ens: r.fogEns };
+      rain_p_0_1: r.rain[0], rain_p_1: r.rain[1], rain_p_5: r.rain[2], precip_median: r.precDet, fog_prob: r.fog, fog_prob_models: r.fogDet, fog_prob_ensemble: r.fogEns };
     for (const [id, m] of S.fc) { const j = at(prep(m), r.t); o['t_' + id] = j == null ? null : m.v.temperature_2m?.[j] ?? null; }
     return o;
   });
@@ -768,7 +783,7 @@ function init() {
   $('#elev').addEventListener('change', e => { S.elevation = e.target.value.trim(); clearCache(); });
   $('#nodown').addEventListener('change', e => { S.noDownscale = e.target.checked; clearCache(); });
   $('#cell').addEventListener('change', e => { S.cell = e.target.value; clearCache(); });
-  $('#fdays').addEventListener('change', e => { S.forecastDays = Math.max(1, Math.min(16, +e.target.value || 7)); e.target.value = S.forecastDays; updateCost(); });
+  $('#fdays').addEventListener('change', e => { S.forecastDays = Math.max(1, Math.min(16, +e.target.value || 3)); e.target.value = S.forecastDays; updateCost(); });
   $('#diag').addEventListener('click', runDiagnostics);
 
   // keys
