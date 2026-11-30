@@ -128,7 +128,8 @@ function draw(fig) {
         if (seg.length > 1) d += 'M' + seg.map(i => `${x(i).toFixed(1)} ${y(s.hi[i]).toFixed(1)}`).join('L') + 'L' + seg.slice().reverse().map(i => `${x(i).toFixed(1)} ${y(s.lo[i]).toFixed(1)}`).join('L') + 'Z';
         seg = [];
       };
-      for (let i = 0; i < n; i++) { if (s.lo[i] != null && s.hi[i] != null) seg.push(i); else flush(); }
+      let gap = 0; // bridge gaps of up to 3 hours (coarse-step series), break on longer ones
+      for (let i = 0; i < n; i++) { if (s.lo[i] != null && s.hi[i] != null) { seg.push(i); gap = 0; } else if (++gap > 3) flush(); }
       flush();
       if (d) el('path', { d, class: 'cf-band ' + (s.cls || '') }, svg);
     } else if (s.type === 'bars') {
@@ -140,8 +141,8 @@ function draw(fig) {
         el('rect', { x: (x(i) - bw / 2).toFixed(1), y: (base - h).toFixed(1), width: bw.toFixed(1), height: h.toFixed(1), rx: bw >= 6 ? 2 : 0, class: 'cf-bar ' + (s.cls || '') }, svg);
       });
     } else {
-      let d = '', pen = false;
-      s.vals.forEach((v, i) => { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; });
+      let d = '', pen = false, gap = 0;
+      s.vals.forEach((v, i) => { if (v == null) { if (++gap > 3) pen = false; return; } gap = 0; d += (pen ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); pen = true; });
       if (d) el('path', { d, class: 'cf-line ' + (s.cls || '') + (s.dash ? ' cf-dash' : ''), 'stroke-width': s.width || null }, svg);
     }
   }

@@ -17,7 +17,7 @@ function synth(times, { offset = 0, seed = 1, step = 1, fog = true } = {}) {
   const o = { temperature_2m: [], apparent_temperature: [], relative_humidity_2m: [], dew_point_2m: [], precipitation: [], weather_code: [], visibility: [], wind_speed_10m: [], cloud_cover_low: [] };
   times.forEach((t, i) => {
     const h = +t.slice(11, 13), day = Math.floor(i / 24);
-    const on = i % step === 0;
+    const on = true; // like the real API: every hour has a value; precipitation is spread evenly over the step below
     const T = 16 + 5 * Math.sin((h - 9) / 24 * 2 * Math.PI) + offset + (r() - 0.5);
     const foggy = fog && day >= 1 && h >= 3 && h <= 6;
     const rain = day === 2 && h >= 10 && h <= 14 ? 0.4 + 2 * r() : 0;
@@ -26,7 +26,9 @@ function synth(times, { offset = 0, seed = 1, step = 1, fog = true } = {}) {
     o.apparent_temperature.push(on ? +(T - (foggy ? 1 : 2.5)).toFixed(1) : null);
     o.dew_point_2m.push(on ? +dew.toFixed(1) : null);
     o.relative_humidity_2m.push(on ? (foggy ? 98 : 65) : null);
-    o.precipitation.push(on ? +(rain * step).toFixed(1) : null);
+    { const stepStart = i - (i % step), sh = +times[stepStart].slice(11, 13), sd = Math.floor(stepStart / 24);
+      const stepRain = sd === 2 && sh >= 10 && sh <= 14 ? 0.4 + 2 * ((stepStart * 7919) % 100) / 100 : 0;
+      o.precipitation.push(+stepRain.toFixed(2)); }
     o.weather_code.push(on ? (foggy && h === 5 ? 45 : rain ? 61 : 1) : null);
     o.visibility.push(on ? (foggy ? 600 : 24000) : null);
     o.wind_speed_10m.push(on ? (foggy ? 4 : 14) : null);
