@@ -1,7 +1,7 @@
-// Model candidates and request settings. Model IDs are candidates taken from Open-Meteo's
-// public docs and source; none was verified with a live request from the build environment
-// (network blocked there). The coverage check in the app tries each one and drops IDs the
-// API rejects, so a wrong ID costs one call and is then skipped.
+// Model IDs verified with live requests on 2026-11-30 (see docs/api-notes.md): every ID below was
+// accepted by the API. bom_access_global and bom_access_global_ensemble return all-null data for the
+// eastern Mediterranean, so the coverage check skips them there; they may cover other regions.
+// The app still re-checks each ID: a rejected ID costs one call and is then skipped.
 
 export const FORECAST_MODELS = [
   { id: 'ecmwf_ifs', label: 'ECMWF IFS HRES 9 km', prior: 1 },
@@ -19,8 +19,7 @@ export const FORECAST_MODELS = [
   { id: 'bom_access_global', label: 'BOM ACCESS Global', prior: 1 },
 ];
 
-// Several spellings per ensemble model: the spec cites `dwd_icon_seamless_eps` as verified on the
-// Ensemble page, older API versions used `icon_seamless`. The first ID that works is kept.
+// Several accepted spellings per ensemble model (all verified as aliases); the first that works is kept.
 export const ENSEMBLE_MODELS = [
   { key: 'icon_eps', label: 'DWD ICON EPS', ids: ['dwd_icon_seamless_eps', 'icon_seamless_eps', 'icon_seamless', 'icon_global'] },
   { key: 'gfs_ens', label: 'GFS Ensemble 0.25°', ids: ['ncep_gefs025', 'gfs025', 'gfs_seamless'] },

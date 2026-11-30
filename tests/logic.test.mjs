@@ -171,3 +171,19 @@ test('window keys and stale detection', () => {
 test('CSV export escapes', () => {
   assert.equal(L.toCSV([{ a: 1, b: 'x,y' }, { a: null, b: 'q"' }]), 'a,b\n1,"x,y"\n,"q"""');
 });
+
+test('native step from repeated precipitation values (hourly-spread ensembles)', () => {
+  const gfs = [0.3, 0.3, 0.3, 0.73, 0.73, 0.73, 0.17, 0.17, 0.17, 0, 0, 0, 0.1, 0.1, 0.1, 0.5, 0.5, 0.5, 0.2, 0.2, 0.2, 0.9, 0.9, 0.9];
+  assert.equal(L.estimateStep([gfs]), 3);
+  const six = [].concat(...[0.08, 0.02, 0.4, 0.1, 0.3, 0.05, 0.2].map(v => Array(6).fill(v)));
+  assert.equal(L.estimateStep([six]), 6);
+  assert.equal(L.estimateStep([[0, 0.1, 0.2, 0.4, 0.1, 0.3, 0.2, 0.5, 0.6, 0.7]]), 1);
+  assert.equal(L.estimateStep([[0, 0, 0]]), 1, 'dry series: unknown, report 1');
+});
+
+test('cumulative ensemble precipitation', () => {
+  const m = { times: ['a', 'b', 'c'], members: new Map([['00', { precipitation: [1, 1, 1] }], ['01', { precipitation: [0, 2, null] }], ['02', { precipitation: [3, 0, 0] }]]) };
+  const c = L.ensCumulative(m, [0, 1, 2]);
+  assert.deepEqual(c.map(x => x.p50), [1, 2, 3]);
+  assert.equal(c[2].p90 >= c[2].p50, true);
+});

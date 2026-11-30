@@ -55,6 +55,9 @@ export async function request(url, { headers = {}, timeout = 25000, useCache = t
         res = await fetch(url, { headers, signal: ctl.signal, credentials: 'omit', referrerPolicy: 'no-referrer' });
       } catch (e) {
         clearTimeout(timer);
+        // Dropped connections happen (seen live on previous-runs-api) and the browser reports them
+        // as CORS failures, so retry those a couple of times before giving up.
+        if (attempt < Math.min(retries, 2)) { await sleep(1500 * 2 ** attempt); continue; }
         const msg = e.name === 'AbortError' ? 'תם הזמן' : 'שגיאת רשת או CORS';
         return { ok: false, status: 0, json: null, ms: performance.now() - t0, error: msg };
       }

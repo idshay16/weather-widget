@@ -222,12 +222,55 @@ export function stepOf(times, arrays) {
   }
   return null;
 }
+// Open-Meteo returns ensemble data on an hourly axis even for 3 h / 6 h models, spreading each step's
+// precipitation evenly over its hours (verified 2026-11-30: 10-day totals match the hourly models).
+// So the native step shows as runs of equal positive precipitation values. Returns the most common
+// run length (ties go to the longer one), or 1 when there are too few runs to tell.
+export function estimateStep(arrays) {
+  const count = new Map();
+  let runs = 0;
+  for (const a of arrays) {
+    if (!a) continue;
+    let i = 0;
+    while (i < a.length) {
+      const v = a[i];
+      let j = i + 1;
+      while (j < a.length && a[j] === v) j++;
+      if (v != null && v > 0) { const len = j - i; count.set(len, (count.get(len) || 0) + 1); runs++; }
+      i = j;
+    }
+  }
+  if (runs < 6) return 1;
+  let best = 1, bestN = 0;
+  for (const [len, c] of count) if (c > bestN || (c === bestN && len > best)) { best = len; bestN = c; }
+  return [1, 2, 3, 6].includes(best) ? best : best > 3 ? 6 : 3;
+}
+
 export function stepHours(model) {
   if (model.members) {
-    for (const m of model.members.values()) { const s = stepOf(model.times, [m.precipitation, m.temperature_2m]); if (s != null) return s; }
+    for (const m of model.members.values()) {
+      const s = stepOf(model.times, [m.precipitation, m.temperature_2m]);
+      if (s != null && s > 1) return s;
+      if (s != null) return estimateStep([...model.members.values()].slice(0, 10).map(x => x.precipitation));
+    }
     return null;
   }
   return stepOf(model.times, [model.v.precipitation, model.v.temperature_2m]);
+}
+
+// Cumulative precipitation per member over idxs -> quantiles at each step.
+export function ensCumulative(model, idxs) {
+  const cums = [];
+  for (const m of model.members.values()) {
+    const a = m.precipitation;
+    if (!a) continue;
+    let s = 0;
+    cums.push(idxs.map(i => (s += a[i] ?? 0)));
+  }
+  return idxs.map((_, k) => {
+    const col = cums.map(c => c[k]).sort((a, b) => a - b);
+    return col.length ? { p10: quantile(col, .1), p50: quantile(col, .5), p90: quantile(col, .9) } : null;
+  });
 }
 
 export function ensTotals(model, idxs, thr) {

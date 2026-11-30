@@ -19,7 +19,7 @@ function synth(times, { offset = 0, seed = 1, step = 1, fog = true } = {}) {
     const h = +t.slice(11, 13), day = Math.floor(i / 24);
     const on = i % step === 0;
     const T = 16 + 5 * Math.sin((h - 9) / 24 * 2 * Math.PI) + offset + (r() - 0.5);
-    const foggy = fog && day === 1 && h >= 3 && h <= 6;
+    const foggy = fog && day >= 1 && h >= 3 && h <= 6;
     const rain = day === 2 && h >= 10 && h <= 14 ? 0.4 + 2 * r() : 0;
     const dew = foggy ? T - 0.5 : T - 6;
     o.temperature_2m.push(on ? +T.toFixed(1) : null);
@@ -67,7 +67,7 @@ export function respond(urlStr, { now = new Date(), headers = {} } = {}) {
   }
 
   if (u.pathname === '/v1/ensemble') {
-    if (BAD_IDS.has(model)) return err(`Cannot initialize EnsembleMultiDomains from invalid String value ${model} for key models`);
+    if (BAD_IDS.has(model)) return err(`Invalid value: Cannot initialize MultiDomains from invalid String value ${model}`);
     const step = /aifs/.test(model) ? 6 : 3;
     const days = Math.min(+q('forecast_days') || 7, 15), past = +q('past_days') || 0;
     const times = hours(dayStart(new Date(now.getTime() - past * 864e5)), (days + past) * 24);
@@ -103,9 +103,9 @@ export function respond(urlStr, { now = new Date(), headers = {} } = {}) {
   }
 
   if (u.pathname === '/v1/forecast') {
-    if (model && /^nope/.test(model)) return err(`Cannot initialize MultiDomains from invalid String value ${model} for key models`);
+    if (model && /^nope/.test(model)) return err(`Invalid value: Cannot initialize MultiDomains from invalid String value ${model}`);
     const bad = vars.find(v => v === 'cloud_cover_mid');
-    if (bad && model === 'gfs_global') return err(`Cannot initialize ForecastVariable from invalid String value ${bad} for key hourly`);
+    if (bad && model === 'gfs_global') return err(`Invalid value: Cannot initialize SurfacePressureAndHeightVariable from invalid String value ${bad}`);
     const days = +q('forecast_days') || 7, past = +q('past_days') || 0;
     const times = hours(dayStart(new Date(now.getTime() - past * 864e5)), (days + past) * 24);
     const offs = { ecmwf_ifs: 0, ecmwf_ifs025: 0.3, ecmwf_aifs025_single: -0.4, icon_seamless: 0.8, gfs_seamless: 1.5 };

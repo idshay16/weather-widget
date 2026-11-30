@@ -1,5 +1,6 @@
 import * as L from './logic.js';
 import { parseLocation } from './location.js';
+import { chart, drawCharts, resetCharts } from './charts.js';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
   HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS } from './config.js';
 import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js';
@@ -233,7 +234,10 @@ function compute() {
     const probDet = dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.precipitation_probability?.[j] ?? null; }).filter(v => v != null);
     const fogs = dets.map(d => { const j = at(d.m, t); return j == null ? null : L.fogIndex(d.m.v, j, S.fog, useVisFor(d.id)); }).filter(Boolean);
     return {
-      t, c, ens: ens.length ? { n: ens.length, p10: L.quantile(ens, .1), p50: L.quantile(ens, .5), p90: L.quantile(ens, .9) } : null,
+      t, c, ens: ens.length ? { n: ens.length, p10: L.quantile(ens, .1), p25: L.quantile(ens, .25), p50: L.quantile(ens, .5), p75: L.quantile(ens, .75), p90: L.quantile(ens, .9) } : null,
+      pq: (() => { const p = L.ensValuesAt(pool, 'precipitation', i); return p.length ? { p50: L.quantile(p, .5), p90: L.quantile(p, .9) } : null; })(),
+      gust: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_gusts_10m?.[j]; })),
+      dewSpread: L.mean(dets.map(d => { const j = at(d.m, t); const a = j == null ? null : d.m.v.temperature_2m?.[j], b = j == null ? null : d.m.v.dew_point_2m?.[j]; return a == null || b == null ? null : a - b; })),
       rain: RAIN_THRESHOLDS.map(th => (pool.members.size ? L.rainProbAt(pool, i, th) : null)),
       precDet: precDet.length ? L.quantile(precDet, .5) : null, probDet: probDet.length ? L.mean(probDet) : null,
       fogDet: fogs.length ? Math.max(...fogs.map(f => f.score)) : null, fogSignals: [...new Set(fogs.flatMap(f => f.signals))],
@@ -267,65 +271,91 @@ function fogTag(v) {
   return `<span class="fog fog-${lvl}">${bdi(n0(v), true)}</span>`;
 }
 
-// ---------- SVG charts (no libraries) ----------
-const W = 640;
-function scale(d0, d1, r0, r1) { return v => r0 + (v - d0) * (r1 - r0) / ((d1 - d0) || 1); }
-function svgLine(xs, ys, cls) {
-  let d = '', pen = false;
-  xs.forEach((x, i) => { const y = ys[i]; if (y == null) { pen = false; return; } d += (pen ? 'L' : 'M') + x.toFixed(1) + ' ' + y.toFixed(1); pen = true; });
-  return d ? `<path class="${cls}" d="${d}"/>` : '';
+// ---------- charts ----------
+const RAIN_CLS = ['s-rain1', 's-rain2', 's-rain3'];
+const CAT = ['s-c1', 's-c2', 's-c3', 's-c4', 's-c5', 's-c6', 's-c7']; // fixed order, by ensemble model position in config
+const fT = v => (Math.round(v * 10) / 10) + '°';
+const fMM = v => (v >= 10 ? Math.round(v) : Math.round(v * 10) / 10) + '';
+const fPct = v => Math.round(v) + '%';
+
+function tempChartCfg(rows, withModels) {
+  const series = [];
+  if (rows.some(r => r.ens)) series.push({ name: 'p10–p90 אנסמבל', type: 'band', cls: 's-band', lo: rows.map(r => r.ens?.p10 ?? null), hi: rows.map(r => r.ens?.p90 ?? null) });
+  else series.push({ name: 'טווח בין המודלים', type: 'band', cls: 's-band', lo: rows.map(r => r.c?.min ?? null), hi: rows.map(r => r.c?.max ?? null) });
+  if (withModels) for (const [id, m] of S.fc) series.push({ name: m.label, type: 'line', cls: 's-model', thin: true, noLegend: true, noTip: true, vals: rows.map(r => { const j = at(prep(m), r.t); return j == null ? null : m.v.temperature_2m?.[j] ?? null; }) });
+  series.push({ name: 'קונצנזוס', type: 'line', cls: 's-main', vals: rows.map(r => r.c?.value ?? null) });
+  const tip = withModels ? i => {
+    const r = rows[i];
+    const list = [...S.fc.values()].map(m => { const j = at(m, r.t); const v = j == null ? null : m.v.temperature_2m?.[j]; return { name: m.label, v }; }).filter(x => x.v != null).sort((a, b) => b.v - a.v);
+    return [{ name: 'קונצנזוס', cls: 's-main', type: 'line', value: r.c ? fT(r.c.value) : null }, ...list.map(x => ({ name: x.name, cls: 's-model', type: 'line', value: fT(x.v) }))];
+  } : i => {
+    const r = rows[i];
+    return [{ name: 'קונצנזוס', cls: 's-main', type: 'line', value: r.c ? fT(r.c.value) : null },
+      { name: r.ens ? 'p10–p90' : 'טווח מודלים', cls: 's-band', value: r.ens ? fT(r.ens.p10) + '–' + fT(r.ens.p90) : r.c ? fT(r.c.min) + '–' + fT(r.c.max) : null },
+      { name: 'הסכמה', value: r.c?.agreement ? AGREE[r.c.agreement].replace('הסכמה ', '') : null }];
+  };
+  return { times: rows.map(r => r.t), height: withModels ? 240 : 210, y: { fmt: fT, minSpan: 4 }, series, tip, label: 'טמפרטורה' };
 }
-function xAxis(times, x, H, pad) {
-  let out = '';
-  times.forEach((t, i) => {
-    const h = +t.slice(11, 13);
-    if (h === 0) out += `<line class="grid day" x1="${x(i)}" x2="${x(i)}" y1="${pad.t}" y2="${H - pad.b}"/><text class="tick lbl" x="${x(i) + 3}" y="${H - 6}" text-anchor="end">${esc(timeLabel(t).split(' ')[0] + ' ' + t.slice(8, 10) + '/' + t.slice(5, 7))}</text>`;
-    else if (h === 12 && times.length <= 96) out += `<text class="tick muted" x="${x(i)}" y="${H - 6}" text-anchor="middle">12</text>`;
-  });
-  return out;
+
+function precipChartCfg(rows) {
+  const ens = rows.some(r => r.pq);
+  const series = ens
+    ? [{ name: 'חציון אנסמבל', type: 'bars', cls: 's-rain2', vals: rows.map(r => r.pq?.p50 ?? null) }, { name: 'p90 אנסמבל', type: 'line', cls: 's-rain3', dash: true, vals: rows.map(r => r.pq?.p90 ?? null) }]
+    : [{ name: 'חציון המודלים', type: 'bars', cls: 's-rain2', vals: rows.map(r => r.precDet) }];
+  if (ens && rows.some(r => r.precDet != null)) series.push({ name: 'חציון דטרמיניסטי', type: 'line', cls: 's-ink', width: 1.5, vals: rows.map(r => r.precDet) });
+  return { times: rows.map(r => r.t), height: 170, y: { fmt: fMM, floor0: true, minSpan: 1 }, series, label: 'משקעים במ״מ לשעה' };
 }
-function tempChart(rows, showModels) {
-  if (!rows.length) return '';
-  const H = 240, pad = { l: 34, r: 8, t: 10, b: 24 };
-  const all = [];
-  rows.forEach(r => { if (r.c) all.push(r.c.min, r.c.max); if (r.ens) all.push(r.ens.p10, r.ens.p90); });
-  if (!all.length) return '';
-  let lo = Math.floor(Math.min(...all) - 1), hi = Math.ceil(Math.max(...all) + 1);
-  const x = scale(0, rows.length - 1, pad.l, W - pad.r), y = scale(lo, hi, H - pad.b, pad.t);
-  let g = '';
-  const step = hi - lo > 16 ? 5 : 2;
-  for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) g += `<line class="grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${v}°</text>`;
-  g += xAxis(rows.map(r => r.t), x, H, pad);
-  // band: ensemble p10–p90, or model min–max when no ensemble
-  const top = [], bot = [];
-  rows.forEach((r, i) => {
-    const a = r.ens ? r.ens.p90 : r.c?.max, b = r.ens ? r.ens.p10 : r.c?.min;
-    if (a != null && b != null) { top.push([x(i), y(a)]); bot.push([x(i), y(b)]); }
-  });
-  if (top.length > 1) g += `<path class="band" d="M${top.map(p => p.join(' ')).join('L')}L${bot.reverse().map(p => p.join(' ')).join('L')}Z"/>`;
-  if (showModels) for (const [, m] of S.fc) g += svgLine(rows.map((_, i) => x(i)), rows.map(r => { const j = at(prep(m), r.t); const v = j == null ? null : m.v.temperature_2m?.[j]; return v == null ? null : y(v); }), 'model-line');
-  g += svgLine(rows.map((_, i) => x(i)), rows.map(r => (r.c ? y(r.c.value) : null)), 'main-line');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="טמפרטורה לפי שעה">${g}</svg>`;
+
+function rainProbCfg(rows) {
+  return { times: rows.map(r => r.t), height: 170, y: { min: 0, max: 100, fmt: fPct },
+    series: RAIN_THRESHOLDS.map((th, k) => ({ name: th + ' מ״מ ומעלה', type: 'line', cls: RAIN_CLS[k], vals: rows.map(r => r.rain[k]) })), label: 'סיכוי לגשם' };
 }
+
+function fogCfg(rows) {
+  return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: v => String(Math.round(v)), refs: [{ v: 30, label: 'אפשרי' }, { v: 60, label: 'סביר' }] },
+    series: [{ name: 'מדד ערפל', type: 'bars', cls: 's-fog', vals: rows.map(r => (r.fogDet == null && r.fogEns == null ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0))) }],
+    tip: i => { const r = rows[i]; return [{ name: 'דטרמיניסטי', cls: 's-fog', value: r.fogDet == null ? null : String(Math.round(r.fogDet)) }, { name: 'אנסמבל', cls: 's-fog', value: r.fogEns == null ? null : String(Math.round(r.fogEns)) }, { name: 'לחות', value: r.rh == null ? null : fPct(r.rh) }]; },
+    label: 'מדד ערפל' };
+}
+
+function windCfg(rows) {
+  return { times: rows.map(r => r.t), height: 170, y: { floor0: true, fmt: v => String(Math.round(v)), minSpan: 10 },
+    series: [{ name: 'רוח', type: 'line', cls: 's-c1', vals: rows.map(r => r.wind) }, { name: 'משבים', type: 'line', cls: 's-c2', vals: rows.map(r => r.gust) }], label: 'רוח בקמ״ש' };
+}
+
+function moistCfg(rows) {
+  return { times: rows.map(r => r.t), height: 170, y: { min: 0, max: 100, fmt: fPct },
+    series: [{ name: 'לחות יחסית', type: 'line', cls: 's-c1', vals: rows.map(r => r.rh) }, { name: 'ענן נמוך', type: 'line', cls: 's-c2', vals: rows.map(r => r.low) }], label: 'לחות וענן נמוך' };
+}
+
+function spreadCfg(rows) {
+  return { times: rows.map(r => r.t), height: 150, y: { floor0: true, fmt: v => (Math.round(v * 10) / 10) + '°', refs: [{ v: S.fog.spread, label: 'סף' }], minSpan: 4 },
+    series: [{ name: 'פער טמפ׳–נקודת טל', type: 'line', cls: 's-fogline', vals: rows.map(r => r.dewSpread) }], label: 'פער טמפרטורה מנקודת הטל' };
+}
+
+// Per-model fog strip (rows = models), kept as a compact overview.
 function stripChart(rows, rowsDef, label) {
   if (!rows.length) return '';
-  const rh = 18, gap = 4, pad = { l: 104, r: 8, t: 4, b: 22 };
+  const W = 640, rh = 18, gap = 4, pad = { l: 104, r: 8, t: 4, b: 4 };
   const H = pad.t + rowsDef.length * (rh + gap) + pad.b;
-  const x = scale(0, rows.length, pad.l, W - pad.r), cw = (W - pad.l - pad.r) / rows.length;
+  const cw = (W - pad.l - pad.r) / rows.length;
   let g = '';
   rowsDef.forEach((d, k) => {
     const y0 = pad.t + k * (rh + gap);
     g += `<text class="tick lbl" x="${pad.l - 6}" y="${y0 + 13}" text-anchor="start">${esc(d.name)}</text>`;
     rows.forEach((r, i) => {
-      const v = d.get(r);
-      if (v == null) { g += `<rect class="cell-na" x="${x(i)}" y="${y0}" width="${Math.max(cw - 0.5, 0.5)}" height="${rh}"/>`; return; }
-      const op = Math.max(0.06, Math.min(1, v / 100));
-      g += `<rect class="${d.cls}" x="${x(i)}" y="${y0}" width="${Math.max(cw - 0.5, 0.5)}" height="${rh}" fill-opacity="${op.toFixed(2)}"><title>${esc(timeLabel(r.t))}: ${Math.round(v)}%</title></rect>`;
+      const v = d.get(r), x = pad.l + i * cw;
+      if (v == null) { g += `<rect class="cell-na" x="${x}" y="${y0}" width="${Math.max(cw - 0.5, 0.5)}" height="${rh}"/>`; return; }
+      g += `<rect class="${d.cls}" x="${x}" y="${y0}" width="${Math.max(cw - 0.5, 0.5)}" height="${rh}" fill-opacity="${Math.max(0.06, Math.min(1, v / 100)).toFixed(2)}"/>`;
     });
   });
-  g += xAxis(rows.map(r => r.t), i => x(i), H, { t: pad.t, b: pad.b });
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${g}</svg>`;
+  return `<svg class="chart strip" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${g}</svg>`;
 }
+
+function block(title, note, cfg) {
+  return `<section class="viz"><h2>${esc(title)}</h2>${note ? `<p class="muted small">${note}</p>` : ''}${chart(cfg)}</section>`;
+}
+function asTable(summary, html) { return `<details class="tbl"><summary>${esc(summary)}</summary>${html}</details>`; }
 
 // ---------- render ----------
 function sliceWindow(D, hours) {
@@ -339,15 +369,12 @@ function staleNote(stale) { return stale ? '<p class="msg warn">אין נתונ�
 function renderSummary(D) {
   const el = $('#tab-summary');
   if (!D) { el.innerHTML = emptyState(); return; }
-  const W24 = sliceWindow(D, 24), W48 = sliceWindow(D, 48);
+  const W24 = sliceWindow(D, 24), Wn = sliceWindow(D, S.win);
   const now = W24.rows[0];
-  const winProb = (hours, th) => {
-    const ix = sliceWindow(D, hours).idx;
-    return D.pool.members.size ? L.windowProb(D.pool, ix, th) : null;
-  };
+  const winProb = (hours, th) => (D.pool.members.size ? L.windowProb(D.pool, sliceWindow(D, hours).idx, th) : null);
   const tot = D.pool.members.size ? L.ensTotals(D.pool, W24.idx, 0.1) : null;
   const fogMax = W24.rows.reduce((b, r) => { const v = Math.max(r.fogDet ?? -1, r.fogEns ?? -1); return v > b.v ? { v, t: r.t } : b; }, { v: -1, t: null });
-  const maxStep = Math.max(0, ...[...S.en.values()].map(m => m.step || 0));
+  const steps = [...S.en.values()].filter(m => m.step > 1);
   el.innerHTML = `
     ${staleNote(W24.stale)}
     <section class="lead">
@@ -364,21 +391,17 @@ function renderSummary(D) {
         <div><dt>ערפל ב-24 שעות</dt><dd>${fogMax.v >= 0 ? `מדד מרבי ${fogTag(fogMax.v)} ב-${esc(timeLabel(fogMax.t))}` : '–'} <span class="muted small">אינדיקציה, לא הסתברות</span></dd></div>
       </dl>
     </section>
-    ${maxStep > 1 ? `<p class="msg warn">באנסמבל יש מודל בצעד של ${bdi(maxStep)} שעות. הסתברות לשעה בודדת פחות אמינה, העדף את חלונות 3 ו-24 השעות</p>` : ''}
-    <h2>טמפרטורה ב-48 שעות</h2>
-    <p class="muted small">קו: קונצנזוס. רצועה: ${S.en.size ? 'p10–p90 של כל חברי האנסמבל' : 'טווח בין המודלים'}</p>
-    ${tempChart(W48.rows, false)}
-    <h2>גשם וערפל ב-48 שעות</h2>
-    ${stripChart(W48.rows, [
-      { name: 'גשם ≥0.1', cls: 'c-rain', get: r => r.rain[0] },
-      { name: 'גשם ≥1', cls: 'c-rain', get: r => r.rain[1] },
-      { name: 'ערפל', cls: 'c-fog', get: r => (r.fogDet == null && r.fogEns == null ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0)) },
-    ], 'גשם וערפל')}
-    <h2>12 השעות הקרובות</h2>
-    <div class="table-wrap"><table>
+    ${winControl()}
+    ${steps.length ? `<p class="msg warn">באנסמבל יש מודלים בצעד מקורי של ${[...new Set(steps.map(m => m.step))].join(' או ')} שעות. הערך השעתי שלהם הוא חלוקה שווה של הצעד, לכן העדף את חלונות 3 ו-24 השעות</p>` : ''}
+    ${block('טמפרטורה', 'גע בגרף וגרור כדי לראות ערכים לפי שעה', tempChartCfg(Wn.rows, false))}
+    ${block('סיכוי לגשם', D.pool.members.size ? 'שיעור חברי האנסמבל שמגיעים לסף בכל שעה' : 'אין אנסמבל', rainProbCfg(Wn.rows))}
+    ${block('משקעים', 'מ״מ לשעה', precipChartCfg(Wn.rows))}
+    ${block('ערפל', 'אינדיקציה 0–100, לא הסתברות מכוילת', fogCfg(Wn.rows))}
+    ${block('רוח', 'קמ״ש, ממוצע המודלים', windCfg(Wn.rows))}
+    ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
       <thead><tr><th>שעה</th><th>טמפ׳</th><th>הסכמה</th><th>גשם ≥0.1</th><th>ערפל</th></tr></thead>
-      <tbody>${W24.rows.slice(0, 12).map(r => `<tr><td>${esc(timeLabel(r.t, false))}</td><td>${tempRange(r)}</td><td>${r.c ? agreeTag(r.c.agreement) : '–'}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(Math.max(r.fogDet ?? -1, r.fogEns ?? -1) < 0 ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0))}</td></tr>`).join('')}</tbody>
-    </table></div>`;
+      <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${r.c ? agreeTag(r.c.agreement) : '–'}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(Math.max(r.fogDet ?? -1, r.fogEns ?? -1) < 0 ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0))}</td></tr>`).join('')}</tbody>
+    </table></div>`)}`;
 }
 
 function emptyState() {
@@ -388,31 +411,29 @@ function emptyState() {
 }
 
 function winControl() {
-  return `<div class="seg" role="group" aria-label="חלון זמן">${[24, 48, 72, 'all'].map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 'all' ? 'הכל' : h + ' ש׳'}</button>`).join('')}</div>`;
+  return `<div class="seg" role="group" aria-label="חלון זמן">${[24, 48, 72, 168].map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 168 ? '7 ימים' : h + ' ש׳'}</button>`).join('')}</div>`;
 }
 
 function renderForecast(D) {
   const el = $('#tab-forecast');
   if (!D) { el.innerHTML = emptyState(); return; }
   const Wn = sliceWindow(D, S.win);
-  const steps = [...S.fc.values()].filter(m => m.step > 1);
   el.innerHTML = `
     ${winControl()}${staleNote(Wn.stale)}
-    ${steps.length ? `<p class="msg warn">צעד גדול משעה: ${steps.map(m => esc(m.label) + ' ' + bdi(m.step) + ' ש׳').join(', ')}. אל תשווה משקעים שעתיים בלי נרמול</p>` : ''}
-    <h2>כל המודלים</h2>
-    <p class="muted small">קווים דקים: כל מודל דטרמיניסטי. קו עבה: קונצנזוס</p>
-    ${tempChart(Wn.rows, true)}
-    <div class="table-wrap"><table>
+    ${block('טמפרטורה לפי מודל', 'קווים דקים: ' + bdi(S.fc.size) + ' מודלים דטרמיניסטיים. קו עבה: קונצנזוס. בגרירה מופיעים כל המודלים', tempChartCfg(Wn.rows, true))}
+    ${block('משקעים', 'חציון המודלים הדטרמיניסטיים, מ״מ לשעה', { ...precipChartCfg(Wn.rows.map(r => ({ ...r, pq: null }))) })}
+    ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
+    ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
       <thead><tr><th>שעה</th><th>טמפ׳ וטווח</th><th>משקעים</th><th>סיכוי</th><th>רוח</th><th>לחות</th><th>ראות</th></tr></thead>
       <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(n1(r.precDet), true)}</td><td>${bdi(pct(r.probDet), true)}</td><td>${bdi(n0(r.wind), true)}</td><td>${bdi(pct(r.rh), true)}</td><td>${r.vis == null ? '–' : bdi(r.vis >= 10000 ? '10+ ק״מ' : n1(r.vis / 1000) + ' ק״מ')}</td></tr>`).join('')}</tbody>
-    </table></div>
-    <p class="muted small">משקעים: חציון המודלים במ״מ לשעה. רוח בקמ״ש. ראות: הנמוכה בין המודלים${todayKey() >= ICON_VIS_CUTOFF ? ', ללא ICON' : ''}</p>
+    </table></div><p class="muted small">ראות: הנמוכה בין המודלים${todayKey() >= ICON_VIS_CUTOFF ? ', ללא ICON' : ''}</p>`)}
     <h2>לפי מודל</h2>
     <div class="table-wrap"><table>
-      <thead><tr><th>מודל</th><th>עכשיו</th><th>צעד</th><th>גובה תא</th><th>משתנים חסרים</th></tr></thead>
-      <tbody>${[...S.fc.entries()].map(([id, m]) => { prep(m); const j = at(m, Wn.rows[0]?.t); const miss = S.log.find(x => x.model === m.label)?.missing || []; return `<tr><td>${esc(m.label)}</td><td>${bdi(n1(j == null ? null : m.v.temperature_2m?.[j]) + '°', true)}</td><td>${bdi(m.step ?? '–')} ש׳</td><td>${m.meta?.elevation != null ? bdi(n0(m.meta.elevation)) + ' מ׳' : '–'}</td><td class="small">${miss.length ? esc(miss.join(', ')) : '–'}</td></tr>`; }).join('')}</tbody>
+      <thead><tr><th>מודל</th><th>עכשיו</th><th>עד</th><th>גובה תא</th><th>משתנים חסרים</th></tr></thead>
+      <tbody>${[...S.fc.entries()].map(([id, m]) => { prep(m); const j = at(m, Wn.rows[0]?.t); const miss = S.log.find(x => x.model === m.label)?.missing || []; const last = lastValid(m.times, m.v.temperature_2m); return `<tr><td>${esc(m.label)}</td><td>${bdi(n1(j == null ? null : m.v.temperature_2m?.[j]) + '°', true)}</td><td>${last ? esc(timeLabel(last)) : '–'}</td><td>${m.meta?.elevation != null ? bdi(n0(m.meta.elevation)) + ' מ׳' : '–'}</td><td class="small">${miss.length ? esc(miss.join(', ')) : '–'}</td></tr>`; }).join('')}</tbody>
     </table></div>`;
 }
+function lastValid(times, a) { if (!a) return null; for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return times[i]; return null; }
 
 function renderEnsemble(D) {
   const el = $('#tab-ensemble');
@@ -420,6 +441,17 @@ function renderEnsemble(D) {
   if (!S.en.size) { el.innerHTML = '<div class="empty"><p>לא התקבלו נתוני אנסמבל</p><p class="muted">ראה את טבלת המשיכה בלשונית הגדרות</p></div>'; return; }
   const Wn = sliceWindow(D, S.win);
   const models = [...S.en.entries()];
+  const clsOf = key => CAT[Math.max(0, ENSEMBLE_MODELS.findIndex(m => m.key === key)) % CAT.length];
+  const cum = L.ensCumulative(D.pool, Wn.idx);
+  const fan = { times: Wn.rows.map(r => r.t), height: 220, y: { fmt: fT, minSpan: 4 }, label: 'פיזור טמפרטורה', series: [
+    { name: 'p10–p90', type: 'band', cls: 's-band', lo: Wn.rows.map(r => r.ens?.p10 ?? null), hi: Wn.rows.map(r => r.ens?.p90 ?? null) },
+    { name: 'p25–p75', type: 'band', cls: 's-band2', lo: Wn.rows.map(r => r.ens?.p25 ?? null), hi: Wn.rows.map(r => r.ens?.p75 ?? null) },
+    { name: 'חציון', type: 'line', cls: 's-main', vals: Wn.rows.map(r => r.ens?.p50 ?? null) }] };
+  const cumCfg = { times: Wn.rows.map(r => r.t), height: 190, y: { floor0: true, fmt: fMM, minSpan: 2 }, label: 'משקעים מצטברים', series: [
+    { name: 'p10–p90', type: 'band', cls: 's-rainband', lo: cum.map(c => c?.p10 ?? null), hi: cum.map(c => c?.p90 ?? null) },
+    { name: 'חציון', type: 'line', cls: 's-rain3', vals: cum.map(c => c?.p50 ?? null) }] };
+  const perModel = { times: Wn.rows.map(r => r.t), height: 190, y: { min: 0, max: 100, fmt: fPct }, label: 'סיכוי לגשם לפי מודל',
+    series: models.map(([key, m]) => ({ name: m.label, type: 'line', cls: clsOf(key), vals: Wn.rows.map(r => { const j = at(prep(m), r.t); return j == null ? null : L.rainProbAt(m, j, 1); }) })) };
   el.innerHTML = `
     ${winControl()}${staleNote(Wn.stale)}
     <div class="table-wrap"><table>
@@ -428,17 +460,17 @@ function renderEnsemble(D) {
         prep(m);
         const ix = sliceWindow(D, 24).idx.map(i => at(m, D.times[i])).filter(i => i != null);
         const tt = L.ensTotals(m, ix, 1), wp = L.windowProb(m, ix, 1);
-        return `<tr><td>${esc(m.label)}<div class="muted small" dir="ltr">${esc(m.id)}</div></td><td>${bdi(m.members.size)}</td><td>${m.step > 1 ? `<span class="warn-text">${bdi(m.step)} ש׳</span>` : bdi(m.step ?? '–') + ' ש׳'}</td><td>${bdi(pct(wp), true)}</td><td>${tt.n ? bdi(n1(tt.p50), true) + ' <span class="range">' + bdi(n1(tt.p10) + '–' + n1(tt.p90), true) + '</span>' : '–'}</td></tr>`;
+        return `<tr><td><span class="sw sw-line ${clsOf(key)}"></span> ${esc(m.label)}<div class="muted small" dir="ltr">${esc(m.id)}</div></td><td>${bdi(m.members.size)}</td><td>${m.step > 1 ? `<span class="warn-text">${bdi(m.step)} ש׳</span>` : bdi(m.step ?? '–') + ' ש׳'}</td><td>${bdi(pct(wp), true)}</td><td>${tt.n ? bdi(n1(tt.p50), true) + ' <span class="range">' + bdi(n1(tt.p10) + '–' + n1(tt.p90), true) + '</span>' : '–'}</td></tr>`;
       }).join('')}</tbody>
     </table></div>
-    <h2>הסתברות גשם לפי שעה</h2>
-    <p class="muted small">ממוצע של כל החברים מכל המודלים. בשעה בודדת במודל בצעד 3 או 6 שעות ההסתברות פחות אמינה</p>
-    ${stripChart(Wn.rows, RAIN_THRESHOLDS.map((th, k) => ({ name: '≥' + th + ' מ״מ', cls: 'c-rain', get: r => r.rain[k] })), 'הסתברות גשם')}
-    <h2>פיזור טמפרטורה</h2>
-    <div class="table-wrap"><table>
+    ${block('פיזור טמפרטורה', 'כל החברים מכל המודלים יחד', fan)}
+    ${block('משקעים מצטברים', 'מתחילת החלון, מ״מ', cumCfg)}
+    ${block('סיכוי לגשם, כל המודלים יחד', '', rainProbCfg(Wn.rows))}
+    ${block('סיכוי ל-1 מ״מ ומעלה לפי מודל', 'פער גדול בין הקווים הוא אי-ודאות בין המודלים', perModel)}
+    ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
       <thead><tr><th>שעה</th><th>p10</th><th>חציון</th><th>p90</th><th>≥0.1</th><th>≥1</th><th>≥5</th></tr></thead>
       <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${bdi(n1(r.ens?.p10), true)}</td><td><b>${bdi(n1(r.ens?.p50), true)}</b></td><td>${bdi(n1(r.ens?.p90), true)}</td>${r.rain.map(p => `<td>${bdi(pct(p), true)}</td>`).join('')}</tr>`).join('')}</tbody>
-    </table></div>`;
+    </table></div>`)}`;
 }
 
 function renderFog(D) {
@@ -451,6 +483,11 @@ function renderFog(D) {
   el.innerHTML = `
     ${winControl()}${staleNote(Wn.stale)}
     <p class="msg note">ערפל הוא החלק החלש בתחזית. מודלים נוטים ליצור ערפל מאוחר מדי ולפזר אותו מוקדם מדי, וערפל הרים מיוצג פחות. המדד הוא אינדיקציה ולא הסתברות מכוילת${todayKey() >= ICON_VIS_CUTOFF ? '. ראות מ-ICON לא בשימוש (הופסקה ב-30 בנובמבר 2026)' : ''}</p>
+    ${block('מדד ערפל', 'הגבוה מבין המודלים הדטרמיניסטיים והאנסמבל', fogCfg(Wn.rows))}
+    ${block('פער טמפרטורה מנקודת הטל', 'ממוצע המודלים. מתחת לקו הסף האוויר קרוב לרוויה', spreadCfg(Wn.rows))}
+    ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
+    <h2>לפי מודל</h2>
+    <p class="muted small">כהה יותר = מדד גבוה יותר. אפור = אין נתון</p>
     ${stripChart(Wn.rows, defs, 'מדד ערפל לפי מודל')}
     <h2>שעות מסומנות</h2>
     ${flagged.length ? `<div class="table-wrap"><table><thead><tr><th>שעה</th><th>מדד</th><th>אותות</th><th>לחות</th><th>רוח</th><th>ראות</th></tr></thead><tbody>${flagged.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${fogTag(Math.max(r.fogDet ?? 0, r.fogEns ?? 0))}</td><td class="small">${esc(r.fogSignals.map(s => ({ code: 'קוד 45/48', vis: 'ראות נמוכה', dew: 'טל קרוב', calm: 'רוח חלשה', lowcloud: 'ענן נמוך' }[s])).join(', ') || 'אנסמבל')}</td><td>${bdi(pct(r.rh), true)}</td><td>${bdi(n0(r.wind), true)}</td><td>${r.vis == null ? '–' : bdi(n1(r.vis / 1000)) + ' ק״מ'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">אין שעות עם מדד 30 ומעלה בחלון</p>'}
@@ -665,8 +702,10 @@ function saveKeys() {
 // ---------- wiring ----------
 function renderAll() {
   const D = compute();
+  resetCharts();
   renderSummary(D); renderForecast(D); renderEnsemble(D); renderFog(D); renderVerify(); renderLog();
-  $$('[data-win]').forEach(b => b.addEventListener('click', () => { S.win = b.dataset.win === 'all' ? 'all' : +b.dataset.win; renderAll(); }));
+  $$('[data-win]').forEach(b => b.addEventListener('click', () => { S.win = +b.dataset.win; renderAll(); }));
+  drawCharts();
   $('#export-csv').disabled = $('#export-json').disabled = !D;
 }
 
@@ -675,6 +714,7 @@ function initTabs() {
   const show = btn => {
     tabs.forEach(t => { const on = t === btn; t.setAttribute('aria-selected', on); t.tabIndex = on ? 0 : -1; $('#' + t.getAttribute('aria-controls')).hidden = !on; });
     btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    drawCharts($('#' + btn.getAttribute('aria-controls')));
   };
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => show(t));

@@ -1,83 +1,111 @@
 # API notes (stage 0)
 
-Status on 2026-11-30: **nothing in this file was verified with a live request.** The build
-environment's network proxy refused every host below (`CONNECT tunnel failed, response 403`),
-and the request to allow them was declined, so per the spec this was reported and not bypassed.
-Everything marked "assumed" comes from Open-Meteo / IMS documentation or source as remembered,
-and the tests run on synthetic fixtures shaped by these assumptions.
+Verified with live requests on **2026-11-30** from the build environment (curl and headless Chromium
+loading the app from another origin), at the neutral point 32.0853, 34.7818 (central Tel Aviv).
+Real responses are saved in `fixtures/real/` and covered by `tests/real.test.mjs`. The synthetic
+fixtures in `fixtures/` (top level) stay for deterministic logic tests.
 
-To verify from a phone: open the site, Settings tab, "בדיקת היתכנות" → "הרץ בדיקה". It calls each
-API from the browser at a neutral point (central Tel Aviv) and shows HTTP status, whether CORS let
-the response through, and the returned columns. "העתק דוח" copies a redacted report to paste here.
+Anyone can repeat the browser checks: Settings tab → "בדיקת היתכנות" → "הרץ בדיקה".
 
-## Hosts
+## Hosts and CORS
 
 | Purpose | Host | Path | CORS | Verified |
 | --- | --- | --- | --- | --- |
-| Deterministic forecast | `api.open-meteo.com` | `/v1/forecast` | assumed open | no |
-| Ensemble | `ensemble-api.open-meteo.com` | `/v1/ensemble` | assumed open | no |
-| Previous runs | `previous-runs-api.open-meteo.com` | `/v1/forecast` | assumed open | no |
-| ERA5 fallback reference | `archive-api.open-meteo.com` | `/v1/archive` | assumed open | no |
-| IMS stations | `api.ims.gov.il` | `/v1/envista/stations`, `/stations/{id}/data?from=YYYY/MM/DD&to=YYYY/MM/DD` | unknown, likely closed | no |
-| Commercial key | `customer-<host>` + `&apikey=` | same | assumed open | no |
+| Deterministic forecast | `api.open-meteo.com` | `/v1/forecast` | `Access-Control-Allow-Origin: *` | yes |
+| Ensemble | `ensemble-api.open-meteo.com` | `/v1/ensemble` | `*` | yes |
+| Previous runs | `previous-runs-api.open-meteo.com` | `/v1/forecast` | `*` | yes |
+| ERA5 reference | `archive-api.open-meteo.com` | `/v1/archive` | `*` | yes |
+| Geocoding (not used yet) | `geocoding-api.open-meteo.com` | `/v1/search` | `*` | yes |
+| IMS Envista | `api.ims.gov.il` | `/v1/envista/...` | **none**, on GET and on preflight | yes |
+| Commercial key | `customer-<host>` + `&apikey=` | same | not tested (no key) | no |
 
-If IMS blocks CORS, the in-app check will show "חסום או שגיאת רשת". The spec's fallback is a stateless
-proxy (e.g. a Cloudflare Worker) that forwards the request and the client-sent token without storing
-anything. It is **not built**; it needs the owner's decision (see the report).
+Open-Meteo also exposes `x-ratelimit-*` and `retry-after` headers to the browser.
 
-## Model IDs
+**IMS cannot be called from a browser.** Without a token it answers `401 {"Message":"Authorization
+has been denied for this request."}`, and no response carries `Access-Control-Allow-Origin`, so the
+browser blocks it either way. Station verification needs a stateless proxy (e.g. a Cloudflare Worker)
+that forwards the request and the client-sent token. Not built; it needs the owner's Cloudflare account.
+Until then verification uses ERA5, a weak reference that is unsuitable for fog or visibility.
 
-The app does not trust this list. Each refresh sends one request per model; a 400 whose reason is
-`invalid String value <id> for key models` marks the ID invalid (remembered in `localStorage`, no
-location data), and a response whose `temperature_2m` is all null marks "no coverage" for this
-location (memory only). Ensemble entries carry several candidate spellings; the first that works is kept.
+**Dropped connections.** About one in three heavy previous-runs requests (`past_days=30`) was cut off
+after ~12 s with no response. A browser reports this as a CORS error. `request()` retries network
+errors twice (1.5 s, 3 s), after which all 12 models came through in the live run.
 
-Deterministic candidates: `ecmwf_ifs`, `ecmwf_ifs025`, `ecmwf_aifs025_single`, `icon_seamless`,
-`icon_global`, `gfs_seamless`, `gfs_global`, `ukmo_seamless`, `gem_seamless`, `jma_seamless`,
-`meteofrance_seamless`, `cma_grapes_global`, `bom_access_global`.
+## Model IDs (all accepted)
 
-Ensemble candidates (first working wins):
-- ICON EPS: `dwd_icon_seamless_eps` (cited in the spec as seen on the Ensemble page), `icon_seamless_eps`, `icon_seamless`, `icon_global`
-- GFS: `ncep_gefs025`, `gfs025`, `gfs_seamless`
-- IFS: `ecmwf_ifs025_ensemble`, `ecmwf_ifs025`
-- AIFS: `ecmwf_aifs025_ensemble`, `ecmwf_aifs025`
-- optional: `gem_global_ensemble`/`gem_global`, `ukmo_global_ensemble_20km`, `bom_access_global_ensemble`
+Deterministic, one request per model, `forecast_days=16`. "Until" is the last non-null hour from the
+2026-11-30 05:00 UTC run. "All null" lists variables the API accepts but returns empty at this point:
 
-## Column names (assumed)
+| ID | Until | All null |
+| --- | --- | --- |
+| `ecmwf_ifs` | +14.5 d | freezing_level_height |
+| `ecmwf_ifs025` | +14.5 d | visibility, freezing_level_height |
+| `ecmwf_aifs025_single` | +15 d | visibility, wind_gusts_10m, freezing_level_height, cape, precipitation_probability |
+| `icon_seamless` | +7 d | – |
+| `icon_global` | +7 d | visibility |
+| `gfs_seamless`, `gfs_global` | +15.6 d | – |
+| `ukmo_seamless` | +6.4 d | freezing_level_height |
+| `gem_seamless` | +9.4 d | visibility, freezing_level_height |
+| `jma_seamless` | +10.6 d | visibility, wind_gusts_10m, freezing_level_height, cape, shortwave_radiation, precipitation_probability |
+| `meteofrance_seamless` | +4.1 d | visibility, freezing_level_height, precipitation_probability |
+| `cma_grapes_global` | +4.2 d | freezing_level_height, precipitation_probability |
+| `bom_access_global` | – | everything (no coverage here; skipped by the coverage check) |
 
-- Single-model request: bare variable names (`temperature_2m`). The parser assigns them to the requested model.
-- Multi-model request: `temperature_2m_<model>` (the app never sends these, but import handles them).
-- Ensemble: control `temperature_2m`, members `temperature_2m_member01` … (also with a model suffix).
-  A column without `memberNN` is treated as member `00`.
-- Previous runs: `temperature_2m_previous_day1` … `_previous_day7`; the bare name is lead 0.
-- CSV: metadata lines, blank line, then a header starting with `time`; units in parentheses are stripped.
-- `cloud_cover_low/mid/high` are requested; a variable the API rejects (400 `invalid String value X for key hourly`)
-  is dropped and the request retried, and the drop is shown in the fetch log.
+Ensemble (aliases in the same row return identical data):
 
-## Time steps and precipitation
+| Model | IDs | Members incl. control | Until | Native step |
+| --- | --- | --- | --- | --- |
+| ICON EPS | `dwd_icon_seamless_eps` = `icon_seamless_eps` = `icon_seamless`; `icon_global` (no gusts) | 40 | +7 d | 1 h early, coarser later |
+| GEFS 0.25° | `ncep_gefs025` = `gfs025` | 31 | +10 d | 3 h |
+| GEFS seamless | `gfs_seamless` | 31 | +15 d | 3 h |
+| IFS ENS 0.25° | `ecmwf_ifs025_ensemble` = `ecmwf_ifs025` | 51 | +14.5 d | 3 h, then 6 h |
+| AIFS ENS 0.25° | `ecmwf_aifs025_ensemble` = `ecmwf_aifs025` | 51 | +15 d | 6 h |
+| GEM ENS | `gem_global_ensemble` = `gem_global` | 21 | +15 d | 3 h |
+| MOGREPS-G | `ukmo_global_ensemble_20km` | 18 | +10 d | 3 h |
+| ACCESS-GE | `bom_access_global_ensemble` | – | – | no coverage here |
 
-Open-Meteo documents `precipitation` as the sum of the preceding hour. For ensemble models with 3 h
-(most) or 6 h (AIFS) native steps it is **unverified** whether the hourly series carries per-hour
-values spread over the step, a step sum at step hours with nulls between, or interpolated values.
-The app detects the step from the gap between non-null values (`stepHours`), warns whenever it is
-above 1 h, and prefers 3 h and 24 h window sums for rain probability, which are right under the
-first two interpretations. If the in-app check shows duplicated step sums, window sums would overcount.
+`cloud_cover_low` is null in every ensemble, and `visibility` is null except in GEFS.
 
-Temperature is treated as instantaneous at the hour. IMS 10-minute records are mapped to the nearest
-hour for temperature and summed over the preceding hour for rain, both in UTC.
+## Column names (verified)
 
-## IMS Envista (assumed structure)
+- Single-model request: bare names (`temperature_2m`), assigned to the requested model by the parser.
+- Ensemble: control `temperature_2m`, members `temperature_2m_member01` … `_member50`.
+- Previous runs: `temperature_2m_previous_day1` …; the bare name is lead 0.
+- Errors are HTTP 400 `{"error":true,"reason":"Invalid value: Cannot initialize MultiDomains from invalid String value <id>"}`
+  for a bad model, and `... from invalid String value <variable>` for a bad variable. There is no `for key`
+  suffix. `fetchModel` drops the variable and retries, or marks the model ID invalid.
+- CSV import (Open-Meteo layout with metadata rows and units in the header) is supported; its format
+  was not re-checked live.
 
-- `GET /v1/envista/stations` → `[{stationId, name, active, location:{latitude, longitude}, monitors:[{channelId, name, units}]}]`
-- `GET /v1/envista/stations/{id}/data?from=YYYY/MM/DD&to=YYYY/MM/DD` → `{stationId, data:[{datetime, channels:[{id, name, value, status, valid}]}]}`
-- Header `Authorization: ApiToken <token>`.
-- Channel names used: `TD` (temperature °C), `Rain` (mm per 10 min). Unverified. Station altitude is
-  read if present; if not, nearest stations are ranked by distance only.
+## Time steps and precipitation (verified)
+
+Every API returns an **hourly axis with no nulls**, including 3 h and 6 h ensembles. Each step's
+precipitation is **spread evenly over its hours**: GEFS shows runs like `0.3, 0.3, 0.3`. These are per-hour
+shares, not a repeated step total: 10-day ensemble totals match the hourly deterministic models
+(IFS 212.7 mm deterministic vs 213.4 mm ensemble control; GFS 122.8 vs 135.1). So:
+
+- Window sums (3 h, 24 h, cumulative) are correct as they are.
+- A single-hour probability in a 3 h / 6 h model is the step's probability repeated, not hourly
+  information. The app estimates the native step from runs of equal positive values (`estimateStep`)
+  and warns when it is above 1 h.
+- Gap-based step detection (`stepOf`) always finds 1 h on these responses. It remains for imported
+  files that leave nulls between steps.
+
+Temperature is treated as instantaneous at the hour, and precipitation as the sum of the preceding hour.
+
+## IMS Envista (structure still unverified)
+
+There is no token, so only the 401 response is verified. Assumed structure:
+- `GET /v1/envista/stations` → `[{stationId, name, active, location:{latitude, longitude}, monitors:[{channelId, name}]}]`
+- `GET /v1/envista/stations/{id}/data?from=YYYY/MM/DD&to=YYYY/MM/DD` → `{data:[{datetime, channels:[{name, value, status, valid}]}]}`
+- Header `Authorization: ApiToken <token>`. Channels `TD` (°C) and `Rain` (mm / 10 min).
 
 ## Other notes
 
-- ICON visibility is ignored from 2026-11-30 (DWD notice). Fog uses code 45/48, dew-point spread,
-  humidity, wind and low cloud from the other models.
-- 15-minute data outside central Europe and North America is interpolated; the app does not request it.
-- Free tier: 600/min, 5,000/h, 10,000/day, non-commercial. A full refresh with all models selected
-  costs about 17 calls; verification about 13–16 more. The cost is shown before each action. 429 backs off (Retry-After or 2/4/8 s).
+- ICON visibility is ignored from 2026-11-30 (DWD notice). On that day `icon_seamless` still returned
+  visibility while `icon_global` returned nulls.
+- Free tier: 600/min, 5,000/h, 10,000/day, non-commercial. A full refresh with the default selection
+  costs 17 calls (13 deterministic + 4 ensemble). Verification costs 13 (12 models + ERA5), or about 16 with IMS.
+- First live verification (last 30 days, lead day 1, against ERA5): MAE of temperature was 0.7° for
+  IFS HRES, 0.8° for ICON Seamless and Météo-France, 1.8° for GFS and 2.8° for GEM. This is one
+  point and one month, against a weak reference, so it is no general ranking.

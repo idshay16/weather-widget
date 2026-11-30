@@ -83,11 +83,11 @@ test('load, location, keys, refresh, fog, verification', async () => {
   const sum = await p.textContent('#tab-summary');
   assert.match(sum, /הסכמה/);
   assert.match(sum, /גשם ב-24 שעות/);
-  assert.ok(await p.locator('#tab-summary svg.chart').count() >= 2);
+  assert.ok(await p.locator("#tab-summary svg.cf-svg").count() >= 4, "summary charts drawn");
   await shot(p, 'summary');
 
   await p.click('[aria-controls="tab-fog"]');
-  await p.click('#tab-fog [data-win="all"]');
+  await p.click('#tab-fog [data-win="168"]');
   const fog = await p.textContent('#tab-fog');
   assert.match(fog, /שעות מסומנות/);
   assert.ok(/רוח חלשה|קוד 45\/48|טל קרוב/.test(fog), 'fog hours flagged');
