@@ -2,6 +2,7 @@ import * as L from './logic.js';
 import { parseLocation } from './location.js';
 import { chart, drawCharts, resetCharts } from './charts.js';
 import { showRadar, resetRadar } from './radar.js';
+import { helpBtn, initHelp } from './help.js';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
   HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js';
 import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js';
@@ -28,25 +29,31 @@ const S = {
   fc: new Map(), en: new Map(), log: [], coverage: new Map(), // per location, memory only
   invalid: new Set(store.get('invalidModels') || []), enIds: store.get('ensembleIds') || {},
   fog: { ...L.FOG_DEFAULTS }, verify: null, useWeights: false, useBias: false, win: 48, lastUpdate: null, busy: false,
-  imported: [],
+  imported: [], open: new Set(), status: null,
 };
 
 // ---------- location ----------
 function setLocation(loc, label = '') {
   const changed = !S.loc || S.loc.lat !== loc.lat || S.loc.lon !== loc.lon;
   S.loc = loc; S.label = label;
-  if (changed) { resetRadar(); clearCache(); S.fc.clear(); S.en.clear(); S.coverage.clear(); S.verify = null; S.log = []; S.lastUpdate = null; S.sens = null; }
+  if (changed) { resetRadar(); clearCache(); S.fc.clear(); S.en.clear(); S.coverage.clear(); S.verify = null; S.log = []; S.lastUpdate = null; }
   $('#loc-input').value = loc.lat + ', ' + loc.lon;
   $('#loc-label').value = label;
-  $('#loc-msg').className = 'msg ok';
-  $('#loc-msg').innerHTML = 'מיקום: ' + (label ? bdi(esc(label)) + ' · ' : '') + bdi(loc.lat + ', ' + loc.lon, true);
   updateCost();
   renderAll();
+  if (changed || !S.lastUpdate) refresh();
+}
+
+function setStatus(kind, html) {
+  const el = $('#status');
+  el.className = 'status' + (kind ? ' ' + kind : '');
+  el.innerHTML = html;
+  $('#refresh').hidden = !(S.loc && !S.busy);
 }
 
 function applyLocationInput() {
   const r = parseLocation($('#loc-input').value);
-  if (!r.ok) { $('#loc-msg').className = 'msg err'; $('#loc-msg').textContent = r.error; return; }
+  if (!r.ok) { setStatus('err', esc(r.error)); return; }
   setLocation({ lat: r.lat, lon: r.lon }, $('#loc-label').value.trim());
 }
 
@@ -78,18 +85,18 @@ function plannedCalls() {
 }
 function updateCost() {
   const c = plannedCalls();
-  $('#cost').innerHTML = S.loc ? 'עלות רענון: ' + bdi(c.total) + ' קריאות (' + bdi(c.fc) + ' דטרמיניסטיות, ' + bdi(c.en) + ' אנסמבל)' : 'הזן מיקום כדי למשוך תחזית';
+  $('#cost').innerHTML = 'כל רענון: ' + bdi(c.total) + ' בקשות לשירות התחזית (' + bdi(c.fc) + ' מודלים רגילים, ' + bdi(c.en) + ' אנסמבל). המגבלה החינמית: 10,000 ביום';
 }
 
 // ---------- refresh ----------
 function logRow(row) { S.log.push(row); renderLog(); }
 
 async function refresh() {
-  if (!S.loc) { $('#tab-settings-btn').click(); $('#loc-input').focus(); return; }
+  if (!S.loc) { $('#loc-input').focus(); return; }
   if (S.busy) return;
   S.busy = true; S.log = []; S.fc.clear(); S.en.clear();
-  $('#refresh').disabled = true; $('#refresh').textContent = 'מושך…';
-  $('#done-msg').hidden = true;
+  setStatus('', 'מושך תחזית…');
+  renderAll();
   const p = { ...baseParams(), forecast_days: S.forecastDays, past_days: S.pastDays };
   const jobs = [];
 
@@ -107,14 +114,10 @@ async function refresh() {
   store.set('invalidModels', [...S.invalid]);
   store.set('ensembleIds', S.enIds);
   S.busy = false; S.lastUpdate = new Date();
-  $('#refresh').disabled = false; $('#refresh').textContent = 'משוך עדכון';
-  const okRows = S.log.filter(r => r.ok).length, missing = S.log.some(r => r.missing?.length);
-  const m = $('#done-msg');
-  m.hidden = false;
-  m.className = 'msg ' + (okRows ? (missing ? 'warn' : 'ok') : 'err');
-  m.textContent = okRows
-    ? 'עודכן ב-' + S.lastUpdate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }) + ' · ' + okRows + ' מקורות' + (missing ? ' · חסרים משתנים, ראה טבלה' : '')
-    : 'לא התקבלו נתונים. אם כל השורות מראות "שגיאת רשת או CORS", ייתכן שהדפדפן חוסם את Open-Meteo. אפשר לייבא קובץ בלשונית הגדרות';
+  const okRows = S.log.filter(r => r.ok).length;
+  const where = (S.label ? esc(S.label) + ' · ' : '');
+  if (okRows) setStatus('', where + 'עודכן ב-' + bdi(S.lastUpdate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })) + ' · ' + bdi(okRows) + ' מקורות');
+  else setStatus('err', 'לא התקבלו נתונים. בדוק את החיבור לאינטרנט ונסה שוב');
   updateCost();
   renderAll();
 }
@@ -365,81 +368,61 @@ function sliceWindow(D, hours) {
   return { rows: D.rows.filter(r => set.has(r.t)), idx: D.times.map((t, i) => (set.has(t) ? i : -1)).filter(i => i >= 0), stale };
 }
 
-function staleNote(stale) { return stale ? '<p class="msg warn">אין נתונים מהשעה הנוכחית ואילך. הנתונים ישנים, משוך עדכון</p>' : ''; }
+function staleNote(stale) { return stale ? '<p class="msg warn">הנתונים ישנים. לחץ "רענן" למעלה</p>' : ''; }
+const fogOf = r => (r.fogDet == null && r.fogEns == null ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0));
 
 function renderSummary(D) {
   const el = $('#tab-summary');
   if (!D) { el.innerHTML = emptyState(); return; }
   const W24 = sliceWindow(D, 24), Wn = sliceWindow(D, S.win);
   const now = W24.rows[0];
-  const winProb = (hours, th) => (D.pool.members.size ? L.windowProb(D.pool, sliceWindow(D, hours).idx, th) : null);
-  const tot = D.pool.members.size ? L.ensTotals(D.pool, W24.idx, 0.1) : null;
-  const fogMax = W24.rows.reduce((b, r) => { const v = Math.max(r.fogDet ?? -1, r.fogEns ?? -1); return v > b.v ? { v, t: r.t } : b; }, { v: -1, t: null });
-  const steps = [...S.en.values()].filter(m => m.step > 1);
+  const ens = D.pool.members.size > 0;
+  const winProb = hours => (ens ? L.windowProb(D.pool, sliceWindow(D, hours).idx, 0.1) : null);
+  const tot = ens ? L.ensTotals(D.pool, W24.idx, 0.1) : null;
+  const fogMax = W24.rows.reduce((b, r) => { const v = fogOf(r) ?? -1; return v > b.v ? { v, t: r.t } : b; }, { v: -1, t: null });
+  const fogInWin = Wn.rows.some(r => (fogOf(r) ?? 0) >= 30);
+  const lo = now ? (now.ens ? now.ens.p10 : now.c?.min) : null, hi = now ? (now.ens ? now.ens.p90 : now.c?.max) : null;
+  const fogLine = fogMax.v >= 60 ? `סביר ב-${esc(timeLabel(fogMax.t))}` : fogMax.v >= 30 ? `אפשרי ב-${esc(timeLabel(fogMax.t))}` : 'אין סימנים';
   el.innerHTML = `
     ${staleNote(W24.stale)}
     <section class="lead">
       <div class="lead-main">
-        <div class="eyebrow">${now ? esc(timeLabel(now.t)) : ''}</div>
+        <div class="sec-head"><div class="eyebrow">${now ? esc(timeLabel(now.t)) : ''}</div>${helpBtn('summary')}</div>
         <div class="big">${now?.c ? bdi(n1(now.c.value) + '°', true) : '–'}</div>
-        <div class="sub">${now ? 'טווח ' + bdi(n1(now.ens ? now.ens.p10 : now.c?.min) + '–' + n1(now.ens ? now.ens.p90 : now.c?.max), true) + '°' : ''} ${now?.c ? agreeTag(now.c.agreement) : ''}</div>
-        <div class="muted small">${now?.c ? bdi(now.c.n) + ' מקורות · חציון ' + (S.useWeights && S.verify?.weights ? 'משוקלל לפי אימות' : 'במשקל שווה') : ''}</div>
+        <div class="sub">${now?.c ? 'בין ' + bdi(n1(lo) + '° ל-' + n1(hi) + '°') : ''} ${now?.c ? agreeTag(now.c.agreement) : ''}</div>
       </div>
       <dl class="facts">
-        <div><dt>גשם ב-3 שעות הקרובות</dt><dd>${RAIN_THRESHOLDS.map(th => `<span>${bdi('≥' + th, true)} מ״מ: <b>${bdi(pct(winProb(3, th)), true)}</b></span>`).join('')}</dd></div>
-        <div><dt>גשם ב-24 שעות</dt><dd>${RAIN_THRESHOLDS.map(th => `<span>${bdi('≥' + th, true)} מ״מ: <b>${bdi(pct(winProb(24, th)), true)}</b></span>`).join('')}</dd></div>
-        <div><dt>סך משקעים ב-24 שעות</dt><dd>${tot && tot.n ? `<b>${bdi(n1(tot.p50), true)}</b> מ״מ <span class="range">${bdi(n1(tot.p10) + '–' + n1(tot.p90), true)}</span> <span class="muted small">p10–p90, ${bdi(tot.n)} חברי אנסמבל</span>` : '<span class="muted">אין אנסמבל</span>'}</dd></div>
-        <div><dt>ערפל ב-24 שעות</dt><dd>${fogMax.v >= 0 ? `מדד מרבי ${fogTag(fogMax.v)} ב-${esc(timeLabel(fogMax.t))}` : '–'} <span class="muted small">אינדיקציה, לא הסתברות</span></dd></div>
+        <div><dt>גשם ב-3 השעות הקרובות</dt><dd><b>${bdi(pct(winProb(3)), true)}</b></dd></div>
+        <div><dt>גשם ב-24 השעות הקרובות</dt><dd><b>${bdi(pct(winProb(24)), true)}</b>${tot && tot.n && tot.p90 >= 0.1 ? ` <span class="muted">· בערך ${bdi(n1(tot.p50))} מ״מ (${bdi(n1(tot.p10) + '–' + n1(tot.p90))})</span>` : ''}</dd></div>
+        <div><dt>ערפל ב-24 השעות הקרובות</dt><dd>${fogLine}</dd></div>
       </dl>
     </section>
-    ${winControl()}
-    ${steps.length ? `<p class="msg warn">באנסמבל יש מודלים בצעד מקורי של ${[...new Set(steps.map(m => m.step))].join(' או ')} שעות. הערך השעתי שלהם הוא חלוקה שווה של הצעד, לכן העדף את חלונות 3 ו-24 השעות</p>` : ''}
-    ${block('טמפרטורה', 'גע בגרף וגרור כדי לראות ערכים לפי שעה', tempChartCfg(Wn.rows, false))}
-    ${block('סיכוי לגשם', D.pool.members.size ? 'שיעור חברי האנסמבל שמגיעים לסף בכל שעה' : 'אין אנסמבל', rainProbCfg(Wn.rows))}
-    ${block('משקעים', 'מ״מ לשעה', precipChartCfg(Wn.rows))}
-    ${block('ערפל', 'אינדיקציה 0–100, לא הסתברות מכוילת', fogCfg(Wn.rows))}
-    ${block('רוח', 'קמ״ש, ממוצע המודלים', windCfg(Wn.rows))}
+    <div class="sec-head charts-head">${winControl()}${helpBtn('charts')}</div>
+    ${block('טמפרטורה', '', tempChartCfg(Wn.rows, false))}
+    ${ens ? block('סיכוי לגשם', '', rainProbCfg(Wn.rows)) : ''}
+    ${block('כמות גשם', 'מ״מ לשעה', precipChartCfg(Wn.rows))}
+    ${fogInWin ? block('ערפל', 'מעל 30 אפשרי, מעל 60 סביר', fogCfg(Wn.rows)) : ''}
     ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
-      <thead><tr><th>שעה</th><th>טמפ׳</th><th>הסכמה</th><th>גשם ≥0.1</th><th>ערפל</th></tr></thead>
-      <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${r.c ? agreeTag(r.c.agreement) : '–'}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(Math.max(r.fogDet ?? -1, r.fogEns ?? -1) < 0 ? null : Math.max(r.fogDet ?? 0, r.fogEns ?? 0))}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>שעה</th><th>טמפ׳</th><th>גשם</th><th>ערפל</th></tr></thead>
+      <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(fogOf(r))}</td></tr>`).join('')}</tbody>
     </table></div>`)}`;
 }
 
 function emptyState() {
   return S.loc
-    ? '<div class="empty"><p>אין עדיין נתונים למיקום הזה</p><p class="muted">לחץ על "משוך עדכון"</p></div>'
-    : '<div class="empty"><p>הזן קואורדינטות כדי להתחיל</p><p class="muted">אפשר להדביק מספרים, קישור מ-Google Maps או מעלות/דקות/שניות</p></div>';
+    ? (S.busy ? '<div class="empty"><p>מושך תחזית…</p></div>' : '<div class="empty"><p>אין עדיין נתונים</p><p class="muted">לחץ "רענן" למעלה</p></div>')
+    : `<div class="empty"><p>הדבק קואורדינטות למעלה, או לחץ "המיקום שלי"</p><p class="muted">אפשר להדביק גם קישור מ-Google Maps</p><p>${helpBtn('start')}</p></div>`;
 }
 
 function winControl() {
-  return `<div class="seg" role="group" aria-label="חלון זמן">${[24, 48, 72, 168].map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 168 ? '7 ימים' : h + ' ש׳'}</button>`).join('')}</div>`;
-}
-
-function renderForecast(D) {
-  const el = $('#tab-forecast');
-  if (!D) { el.innerHTML = emptyState(); return; }
-  const Wn = sliceWindow(D, S.win);
-  el.innerHTML = `
-    ${winControl()}${staleNote(Wn.stale)}
-    ${block('טמפרטורה לפי מודל', 'קווים דקים: ' + bdi(S.fc.size) + ' מודלים דטרמיניסטיים. קו עבה: קונצנזוס. בגרירה מופיעים כל המודלים', tempChartCfg(Wn.rows, true))}
-    ${block('משקעים', 'חציון המודלים הדטרמיניסטיים, מ״מ לשעה', { ...precipChartCfg(Wn.rows.map(r => ({ ...r, pq: null }))) })}
-    ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
-    ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
-      <thead><tr><th>שעה</th><th>טמפ׳ וטווח</th><th>משקעים</th><th>סיכוי</th><th>רוח</th><th>לחות</th><th>ראות</th></tr></thead>
-      <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(n1(r.precDet), true)}</td><td>${bdi(pct(r.probDet), true)}</td><td>${bdi(n0(r.wind), true)}</td><td>${bdi(pct(r.rh), true)}</td><td>${r.vis == null ? '–' : bdi(r.vis >= 10000 ? '10+ ק״מ' : n1(r.vis / 1000) + ' ק״מ')}</td></tr>`).join('')}</tbody>
-    </table></div><p class="muted small">ראות: הנמוכה בין המודלים${todayKey() >= ICON_VIS_CUTOFF ? ', ללא ICON' : ''}</p>`)}
-    <h2>לפי מודל</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>מודל</th><th>עכשיו</th><th>עד</th><th>גובה תא</th><th>משתנים חסרים</th></tr></thead>
-      <tbody>${[...S.fc.entries()].map(([id, m]) => { prep(m); const j = at(m, Wn.rows[0]?.t); const miss = S.log.find(x => x.model === m.label)?.missing || []; const last = lastValid(m.times, m.v.temperature_2m); return `<tr><td>${esc(m.label)}</td><td>${bdi(n1(j == null ? null : m.v.temperature_2m?.[j]) + '°', true)}</td><td>${last ? esc(timeLabel(last)) : '–'}</td><td>${m.meta?.elevation != null ? bdi(n0(m.meta.elevation)) + ' מ׳' : '–'}</td><td class="small">${miss.length ? esc(miss.join(', ')) : '–'}</td></tr>`; }).join('')}</tbody>
-    </table></div>`;
+  return `<div class="seg" role="group" aria-label="כמה זמן קדימה">${[24, 48, 72, 168].map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 168 ? 'שבוע' : h === 24 ? 'יום' : h === 48 ? 'יומיים' : '3 ימים'}</button>`).join('')}</div>`;
 }
 function lastValid(times, a) { if (!a) return null; for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return times[i]; return null; }
 
-function renderEnsemble(D) {
-  const el = $('#tab-ensemble');
+// "מודלים" tab: each model, the ensemble, fog detail. Verification renders below it (#models-verify).
+function renderModels(D) {
+  const el = $('#models-main');
   if (!D) { el.innerHTML = emptyState(); return; }
-  if (!S.en.size) { el.innerHTML = '<div class="empty"><p>לא התקבלו נתוני אנסמבל</p><p class="muted">ראה את טבלת המשיכה בלשונית הגדרות</p></div>'; return; }
   const Wn = sliceWindow(D, S.win);
   const models = [...S.en.entries()];
   const clsOf = key => CAT[Math.max(0, ENSEMBLE_MODELS.findIndex(m => m.key === key)) % CAT.length];
@@ -448,60 +431,47 @@ function renderEnsemble(D) {
     { name: 'p10–p90', type: 'band', cls: 's-band', lo: Wn.rows.map(r => r.ens?.p10 ?? null), hi: Wn.rows.map(r => r.ens?.p90 ?? null) },
     { name: 'p25–p75', type: 'band', cls: 's-band2', lo: Wn.rows.map(r => r.ens?.p25 ?? null), hi: Wn.rows.map(r => r.ens?.p75 ?? null) },
     { name: 'חציון', type: 'line', cls: 's-main', vals: Wn.rows.map(r => r.ens?.p50 ?? null) }] };
-  const cumCfg = { times: Wn.rows.map(r => r.t), height: 190, y: { floor0: true, fmt: fMM, minSpan: 2 }, label: 'משקעים מצטברים', series: [
+  const cumCfg = { times: Wn.rows.map(r => r.t), height: 190, y: { floor0: true, fmt: fMM, minSpan: 2 }, label: 'גשם מצטבר', series: [
     { name: 'p10–p90', type: 'band', cls: 's-rainband', lo: cum.map(c => c?.p10 ?? null), hi: cum.map(c => c?.p90 ?? null) },
     { name: 'חציון', type: 'line', cls: 's-rain3', vals: cum.map(c => c?.p50 ?? null) }] };
   const perModel = { times: Wn.rows.map(r => r.t), height: 190, y: { min: 0, max: 100, fmt: fPct }, label: 'סיכוי לגשם לפי מודל',
     series: models.map(([key, m]) => ({ name: m.label, type: 'line', cls: clsOf(key), vals: Wn.rows.map(r => { const j = at(prep(m), r.t); return j == null ? null : L.rainProbAt(m, j, 1); }) })) };
+  const steps = models.filter(([, m]) => m.step > 1).map(([, m]) => m.step);
+  const fogDefs = [...S.fc.entries()].map(([id, m]) => ({ name: m.label.replace(/^(ECMWF|DWD|NCEP|UK) /, '').replace(' Seamless', '').slice(0, 16), cls: 'c-fog', get: r => { const j = at(prep(m), r.t); const f = j == null ? null : L.fogIndex(m.v, j, S.fog, useVisFor(id)); return f ? f.score : null; } }));
+  if (S.en.size) fogDefs.push({ name: 'אנסמבל', cls: 'c-fog', get: r => r.fogEns });
+
   el.innerHTML = `
-    ${winControl()}${staleNote(Wn.stale)}
-    <div class="table-wrap"><table>
-      <thead><tr><th>מודל</th><th>חברים</th><th>צעד</th><th>גשם 24 ש׳ (≥1)</th><th>סך 24 ש׳</th></tr></thead>
-      <tbody>${models.map(([key, m]) => {
-        prep(m);
-        const ix = sliceWindow(D, 24).idx.map(i => at(m, D.times[i])).filter(i => i != null);
-        const tt = L.ensTotals(m, ix, 1), wp = L.windowProb(m, ix, 1);
-        return `<tr><td><span class="sw sw-line ${clsOf(key)}"></span> ${esc(m.label)}<div class="muted small" dir="ltr">${esc(m.id)}</div></td><td>${bdi(m.members.size)}</td><td>${m.step > 1 ? `<span class="warn-text">${bdi(m.step)} ש׳</span>` : bdi(m.step ?? '–') + ' ש׳'}</td><td>${bdi(pct(wp), true)}</td><td>${tt.n ? bdi(n1(tt.p50), true) + ' <span class="range">' + bdi(n1(tt.p10) + '–' + n1(tt.p90), true) + '</span>' : '–'}</td></tr>`;
-      }).join('')}</tbody>
-    </table></div>
-    ${block('פיזור טמפרטורה', 'כל החברים מכל המודלים יחד', fan)}
-    ${block('משקעים מצטברים', 'מתחילת החלון, מ״מ', cumCfg)}
-    ${block('סיכוי לגשם, כל המודלים יחד', '', rainProbCfg(Wn.rows))}
-    ${block('סיכוי ל-1 מ״מ ומעלה לפי מודל', 'פער גדול בין הקווים הוא אי-ודאות בין המודלים', perModel)}
-    ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
-      <thead><tr><th>שעה</th><th>p10</th><th>חציון</th><th>p90</th><th>≥0.1</th><th>≥1</th><th>≥5</th></tr></thead>
-      <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${bdi(n1(r.ens?.p10), true)}</td><td><b>${bdi(n1(r.ens?.p50), true)}</b></td><td>${bdi(n1(r.ens?.p90), true)}</td>${r.rain.map(p => `<td>${bdi(pct(p), true)}</td>`).join('')}</tr>`).join('')}</tbody>
+    <div class="sec-head charts-head">${winControl()}${helpBtn('models')}</div>
+    ${staleNote(Wn.stale)}
+    ${block('טמפרטורה לפי מודל', 'כל קו דק הוא מודל אחד, הקו העבה הוא התחזית המשולבת', tempChartCfg(Wn.rows, true))}
+    ${models.length ? block('פיזור באנסמבל', 'כל הריצות של כל המודלים יחד', fan) : ''}
+    ${models.length ? block('גשם מצטבר', 'מ״מ מתחילת הטווח', cumCfg) : ''}
+    ${models.length ? block('סיכוי ל-1 מ״מ ומעלה, לפי מודל', 'קווים רחוקים זה מזה = אי-ודאות', perModel) : ''}
+    ${steps.length ? `<p class="muted small">חלק ממודלי האנסמבל מחשבים כל ${[...new Set(steps)].join(' או ')} שעות, ולכן הערך לשעה בודדת פחות מדויק</p>` : ''}
+    ${block('רוח', 'קמ״ש, ממוצע המודלים', windCfg(Wn.rows))}
+    ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
+    ${fold('fog', 'ערפל לפי מודל', `
+      <div class="sec-head"><p class="muted small">כהה יותר = מדד גבוה יותר. אפור = אין נתון${todayKey() >= ICON_VIS_CUTOFF ? '. ראות של ICON לא בשימוש' : ''}</p>${helpBtn('fog')}</div>
+      ${stripChart(Wn.rows, fogDefs, 'מדד ערפל לפי מודל')}
+      ${chart(spreadCfg(Wn.rows))}
+      <form class="grid-form" id="fog-form">
+        <label>פער טמפ׳–נקודת טל עד (°)<input type="number" step="0.1" name="spread" value="${S.fog.spread}" dir="ltr"></label>
+        <label>לחות מעל (%)<input type="number" step="1" name="rh" value="${S.fog.rh}" dir="ltr"></label>
+        <label>רוח עד (קמ״ש)<input type="number" step="1" name="wind" value="${S.fog.wind}" dir="ltr"></label>
+        <label>ענן נמוך מעל (%)<input type="number" step="5" name="lowCloud" value="${S.fog.lowCloud}" dir="ltr"></label>
+        <label>ראות מתחת ל (מ׳)<input type="number" step="100" name="vis" value="${S.fog.vis}" dir="ltr"></label>
+      </form>`)}
+    ${fold('table', 'טבלה לפי מודל', `<div class="table-wrap"><table>
+      <thead><tr><th>מודל</th><th>עכשיו</th><th>עד</th><th>גובה</th></tr></thead>
+      <tbody>${[...S.fc.entries()].map(([id, m]) => { prep(m); const j = at(m, Wn.rows[0]?.t); const last = lastValid(m.times, m.v.temperature_2m); return `<tr><td>${esc(m.label)}</td><td>${bdi(n1(j == null ? null : m.v.temperature_2m?.[j]) + '°', true)}</td><td>${last ? esc(timeLabel(last)) : '–'}</td><td>${m.meta?.elevation != null ? bdi(n0(m.meta.elevation)) + ' מ׳' : '–'}</td></tr>`; }).join('')}
+      ${models.map(([key, m]) => `<tr><td><span class="sw sw-line ${clsOf(key)}"></span> ${esc(m.label)}</td><td>${bdi(m.members.size)} ריצות</td><td>${m.step > 1 ? bdi(m.step) + ' ש׳' : '–'}</td><td>–</td></tr>`).join('')}</tbody>
     </table></div>`)}`;
+  $('#fog-form')?.addEventListener('change', e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { S.fog[e.target.name] = v; renderAll(); } });
 }
 
-function renderFog(D) {
-  const el = $('#tab-fog');
-  if (!D) { el.innerHTML = emptyState(); return; }
-  const Wn = sliceWindow(D, S.win);
-  const defs = [...S.fc.entries()].map(([id, m]) => ({ name: m.label.replace(/^(ECMWF|DWD|NCEP|UK) /, '').replace(' Seamless', '').slice(0, 16), cls: 'c-fog', get: r => { const j = at(prep(m), r.t); const f = j == null ? null : L.fogIndex(m.v, j, S.fog, useVisFor(id)); return f ? f.score : null; } }));
-  if (S.en.size) defs.push({ name: 'אנסמבל', cls: 'c-fog', get: r => r.fogEns });
-  const flagged = Wn.rows.filter(r => Math.max(r.fogDet ?? 0, r.fogEns ?? 0) >= 30);
-  el.innerHTML = `
-    ${winControl()}${staleNote(Wn.stale)}
-    <p class="msg note">ערפל הוא החלק החלש בתחזית. מודלים נוטים ליצור ערפל מאוחר מדי ולפזר אותו מוקדם מדי, וערפל הרים מיוצג פחות. המדד הוא אינדיקציה ולא הסתברות מכוילת${todayKey() >= ICON_VIS_CUTOFF ? '. ראות מ-ICON לא בשימוש (הופסקה ב-30 בנובמבר 2026)' : ''}</p>
-    ${block('מדד ערפל', 'הגבוה מבין המודלים הדטרמיניסטיים והאנסמבל', fogCfg(Wn.rows))}
-    ${block('פער טמפרטורה מנקודת הטל', 'ממוצע המודלים. מתחת לקו הסף האוויר קרוב לרוויה', spreadCfg(Wn.rows))}
-    ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
-    <h2>לפי מודל</h2>
-    <p class="muted small">כהה יותר = מדד גבוה יותר. אפור = אין נתון</p>
-    ${stripChart(Wn.rows, defs, 'מדד ערפל לפי מודל')}
-    <h2>שעות מסומנות</h2>
-    ${flagged.length ? `<div class="table-wrap"><table><thead><tr><th>שעה</th><th>מדד</th><th>אותות</th><th>לחות</th><th>רוח</th><th>ראות</th></tr></thead><tbody>${flagged.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${fogTag(Math.max(r.fogDet ?? 0, r.fogEns ?? 0))}</td><td class="small">${esc(r.fogSignals.map(s => ({ code: 'קוד 45/48', vis: 'ראות נמוכה', dew: 'טל קרוב', calm: 'רוח חלשה', lowcloud: 'ענן נמוך' }[s])).join(', ') || 'אנסמבל')}</td><td>${bdi(pct(r.rh), true)}</td><td>${bdi(n0(r.wind), true)}</td><td>${r.vis == null ? '–' : bdi(n1(r.vis / 1000)) + ' ק״מ'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">אין שעות עם מדד 30 ומעלה בחלון</p>'}
-    <h2>ספים</h2>
-    <form class="grid-form" id="fog-form">
-      <label>פער טמפ׳–נקודת טל עד (°)<input type="number" step="0.1" name="spread" value="${S.fog.spread}" dir="ltr"></label>
-      <label>לחות מעל (%)<input type="number" step="1" name="rh" value="${S.fog.rh}" dir="ltr"></label>
-      <label>רוח עד (קמ״ש)<input type="number" step="1" name="wind" value="${S.fog.wind}" dir="ltr"></label>
-      <label>ענן נמוך מעל (%)<input type="number" step="5" name="lowCloud" value="${S.fog.lowCloud}" dir="ltr"></label>
-      <label>ראות מתחת ל (מ׳)<input type="number" step="100" name="vis" value="${S.fog.vis}" dir="ltr"></label>
-    </form>
-    <p class="muted small">כיול הספים מול מדידות ראות דורש תחנה שמודדת ראות. לא אומת</p>`;
-  $('#fog-form').addEventListener('change', e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) { S.fog[e.target.name] = v; renderAll(); } });
+// Collapsible section that remembers whether it was open across re-renders.
+function fold(id, title, html) {
+  return `<details class="fold-sec" data-fold="${id}"${S.open.has(id) ? ' open' : ''}><summary><h2>${esc(title)}</h2></summary>${html}</details>`;
 }
 
 // ---------- verification ----------
@@ -571,15 +541,16 @@ async function runVerification() {
 }
 
 function renderVerify() {
-  const el = $('#tab-verify');
+  const el = $('#models-verify');
   const V = S.verify;
   const nf = S.fc.size;
   const ims = IMS_ENABLED && keys.ims;
   const cost = nf + (ims ? 4 : 1);
+  if (!S.fc.size) { el.innerHTML = ''; return; }
   let html = `
-    <p class="muted">משווה את מה שכל מודל חזה יום עד שלושה מראש (Previous Runs) מול ${ims ? 'מדידות IMS מהתחנות הקרובות' : 'ERA5 (ניתוח מחדש של ECMWF). זה ייחוס חלש: רשת של כ-30 ק״מ, לא מדידה בנקודה, ולא מתאים לערפל'}, על ${bdi(VERIFY_DAYS)} הימים האחרונים</p>
-    <button type="button" id="verify-run" class="btn" ${S.fc.size ? '' : 'disabled'}>${V ? 'חשב אימות מחדש' : 'חשב אימות'}</button>
-    <span class="muted small">עלות: ${bdi(cost)} קריאות${S.fc.size ? '' : ' · משוך תחזית קודם'}</span>`;
+    <p class="muted">כמה כל מודל צדק בחודש האחרון במיקום הזה${ims ? '' : ' (לפי ERA5, ייחוס גס)'}</p>
+    <button type="button" id="verify-run" class="btn">${V ? 'בדוק שוב' : 'בדוק דיוק'}</button>
+    <span class="muted small">${bdi(cost)} בקשות</span>`;
   if (V) {
     html += `<p class="msg ${V.obsT.size ? 'ok' : 'err'}">${V.obsT.size ? 'ייחוס: ' + esc(V.source) + ' · ' + bdi(V.obsT.size) + ' שעות' : 'לא התקבלו מדידות לייחוס'}</p>`;
     if (V.stations.length) html += `<div class="table-wrap"><table><thead><tr><th>תחנה</th><th>מרחק</th><th>הפרש גובה</th><th>שעות</th></tr></thead><tbody>${V.stations.map(s => `<tr><td>${esc(s.name)}</td><td>${bdi(n1(s.km))} ק״מ</td><td>${s.dz == null ? '–' : bdi(n0(s.dz)) + ' מ׳'}</td><td>${bdi(s.hours)}</td></tr>`).join('')}</tbody></table></div>`;
@@ -593,9 +564,9 @@ function renderVerify() {
     <p class="muted small">התיקון נבדק על השליש האחרון של החלון אחרי התאמה על השאר, ומופעל רק אם הוא מוריד את ה-MAE</p>
     <label class="check"><input type="checkbox" id="use-weights" ${S.useWeights ? 'checked' : ''}> השתמש במשקלים המכוילים בקונצנזוס</label>
     <label class="check"><input type="checkbox" id="use-bias" ${S.useBias ? 'checked' : ''}> החל תיקון הטיה במודלים שבהם הוא משפר</label>
-    ${logTable(V.log)}`;
+    ${fold('vlog', 'פרטי הבקשות', logTable(V.log))}`;
   }
-  el.innerHTML = html;
+  el.innerHTML = fold('verify', 'דיוק המודלים', `<div class="sec-head"><span></span>${helpBtn('verify')}</div>` + html);
   $('#verify-run')?.addEventListener('click', runVerification);
   $('#use-weights')?.addEventListener('change', e => { S.useWeights = e.target.checked; renderAll(); });
   $('#use-bias')?.addEventListener('change', e => { S.useBias = e.target.checked; renderAll(); });
@@ -608,31 +579,6 @@ function logTable(rows) {
 function renderLog() { $('#fetch-log').innerHTML = logTable(S.log); }
 
 // ---------- settings: sensitivity, diagnostics, import/export ----------
-async function runSensitivity() {
-  if (!S.loc) return;
-  const id = ['ecmwf_ifs', 'icon_seamless', 'gfs_seamless'].find(x => S.fc.has(x)) || [...S.fc.keys()][0];
-  const out = $('#sens-out');
-  if (!id) { out.innerHTML = '<p class="msg warn">משוך תחזית קודם</p>'; return; }
-  out.innerHTML = '<p class="muted">מושך 3 גרסאות…</p>';
-  const base = { latitude: S.loc.lat, longitude: S.loc.lon, timezone: S.tzOverride || 'auto', forecast_days: 2 };
-  const variants = [
-    { name: 'ברירת מחדל (land, הורדת סקאלה)', p: { ...base } },
-    { name: 'בלי הורדת סקאלה (elevation=nan)', p: { ...base, elevation: 'nan' } },
-    { name: 'התא הקרוב (nearest)', p: { ...base, cell_selection: 'nearest' } },
-  ];
-  if (S.elevation !== '') variants.push({ name: 'גובה שהוזן (' + S.elevation + ' מ׳)', p: { ...base, elevation: +S.elevation } });
-  const res = await Promise.all(variants.map(v => request(buildUrl('forecast', '/v1/forecast', { ...v.p, models: id, hourly: 'temperature_2m' }))));
-  const ref = res[0].ok ? res[0].json.hourly.temperature_2m.map(L.num) : null;
-  out.innerHTML = `<p class="muted small">מודל: ${esc(S.fc.get(id).label)}, 48 שעות</p><div class="table-wrap"><table><thead><tr><th>גרסה</th><th>גובה תא</th><th>פער ממוצע</th><th>פער מרבי</th></tr></thead><tbody>${variants.map((v, k) => {
-    const r = res[k];
-    if (!r.ok) return `<tr><td>${esc(v.name)}</td><td colspan="3">${esc(r.error)}</td></tr>`;
-    const a = r.json.hourly.temperature_2m.map(L.num);
-    const d = ref ? a.map((x, i) => (x == null || ref[i] == null ? null : x - ref[i])).filter(x => x != null) : [];
-    const mad = d.length ? L.mean(d.map(Math.abs)) : null, mx = d.length ? d.reduce((m, x) => (Math.abs(x) > Math.abs(m) ? x : m), 0) : null;
-    return `<tr><td>${esc(v.name)}</td><td>${r.json.elevation != null ? bdi(n0(r.json.elevation)) + ' מ׳' : '–'}</td><td>${bdi(n1(mad), true)}°</td><td>${bdi((mx > 0 ? '+' : '') + n1(mx), true)}°</td></tr>`;
-  }).join('')}</tbody></table></div>`;
-}
-
 async function runDiagnostics() {
   const out = $('#diag-out');
   out.innerHTML = '<p class="muted">בודק…</p>';
@@ -675,29 +621,15 @@ function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function importText(text, name) {
-  const msg = $('#import-msg');
-  try {
-    const ds = L.parseCSV(text, name || 'ייבוא', 'import');
-    const tmp = { fc: new Map(), en: new Map() };
-    const models = L.ingest(tmp, ds);
-    for (const [id, m] of tmp.fc) { m.label = 'ייבוא · ' + id; m.step = L.stepHours(m); S.fc.set('import:' + id, m); }
-    for (const [id, m] of tmp.en) { m.label = 'ייבוא · ' + id; m.id = id; m.step = L.stepHours(m); S.en.set('import:' + id, m); }
-    msg.className = 'msg ok';
-    msg.innerHTML = 'נטען: ' + esc(models.join(', ')) + ' · ' + bdi(ds.times.length) + ' שורות · ' + bdi(ds.times[0] + ' – ' + ds.times[ds.times.length - 1], true) + (ds.ignored.length ? '<br>התעלמות: ' + esc(ds.ignored.join(', ')) : '');
-    renderAll();
-  } catch (e) { msg.className = 'msg err'; msg.textContent = e.message; }
-}
-
 // ---------- keys ----------
 function loadKeys() {
   const k = store.get('keys');
-  if (k) { keys.om = k.om || ''; keys.ims = k.ims || ''; $('#remember-keys').checked = true; }
-  $('#key-om').value = keys.om; $('#key-ims').value = keys.ims;
+  if (k) { keys.om = k.om || ''; $('#remember-keys').checked = true; }
+  $('#key-om').value = keys.om;
 }
 function saveKeys() {
-  keys.om = $('#key-om').value.trim(); keys.ims = $('#key-ims').value.trim();
-  if ($('#remember-keys').checked) store.set('keys', { om: keys.om, ims: keys.ims }); else store.del('keys');
+  keys.om = $('#key-om').value.trim();
+  if ($('#remember-keys').checked) store.set('keys', { om: keys.om }); else store.del('keys');
   clearCache(); updateCost();
 }
 
@@ -705,11 +637,12 @@ function saveKeys() {
 function renderAll() {
   const D = compute();
   resetCharts();
-  renderSummary(D); renderForecast(D); renderEnsemble(D); renderFog(D); renderVerify(); renderLog();
+  renderSummary(D); renderModels(D); renderVerify(); renderLog();
+  $$('details[data-fold]').forEach(d => d.addEventListener('toggle', () => { d.open ? S.open.add(d.dataset.fold) : S.open.delete(d.dataset.fold); if (d.open) drawCharts(d); }));
   $$('[data-win]').forEach(b => b.addEventListener('click', () => { S.win = +b.dataset.win; renderAll(); }));
   drawCharts();
   $('#export-csv').disabled = $('#export-json').disabled = !D;
-  if (!$('#tab-radar').hidden) showRadar($('#tab-radar'), S.loc);
+  if (!$('#tab-radar').hidden) showRadar($('#tab-radar'), S.loc, helpBtn('radar'));
 }
 
 function initTabs() {
@@ -719,7 +652,7 @@ function initTabs() {
     btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     const panel = $('#' + btn.getAttribute('aria-controls'));
     drawCharts(panel);
-    if (panel.id === 'tab-radar') showRadar(panel, S.loc);
+    if (panel.id === 'tab-radar') showRadar(panel, S.loc, helpBtn('radar'));
   };
   tabs.forEach((t, i) => {
     t.addEventListener('click', () => show(t));
@@ -732,11 +665,11 @@ function initTabs() {
 
 function init() {
   initTabs();
+  initHelp();
   const saved = store.get('savedLocations');
   if (saved) { S.saved = saved; $('#remember-loc').checked = true; }
   renderSaved();
   loadKeys();
-  $('#ims-box').hidden = !IMS_ENABLED;
 
   // settings: model checkboxes
   $('#fc-models').innerHTML = FORECAST_MODELS.map(m => `<label class="check"><input type="checkbox" data-fc="${m.id}" ${S.fcSel.has(m.id) ? 'checked' : ''}> ${esc(m.label)}</label>`).join('');
@@ -746,11 +679,11 @@ function init() {
 
   $('#loc-form').addEventListener('submit', e => { e.preventDefault(); applyLocationInput(); });
   $('#geo').addEventListener('click', () => {
-    if (!navigator.geolocation) { $('#loc-msg').className = 'msg err'; $('#loc-msg').textContent = 'הדפדפן לא תומך במיקום'; return; }
-    $('#loc-msg').className = 'msg'; $('#loc-msg').textContent = 'מבקש מיקום מהדפדפן…';
+    if (!navigator.geolocation) { setStatus('err', 'הדפדפן לא תומך במיקום'); return; }
+    setStatus('', 'מבקש מיקום מהדפדפן…');
     navigator.geolocation.getCurrentPosition(
       pos => setLocation({ lat: Math.round(pos.coords.latitude * 1e5) / 1e5, lon: Math.round(pos.coords.longitude * 1e5) / 1e5 }, $('#loc-label').value.trim()),
-      err => { $('#loc-msg').className = 'msg err'; $('#loc-msg').textContent = err.code === 1 ? 'הגישה למיקום נדחתה' : 'לא הצלחתי לקבל מיקום'; },
+      err => setStatus('err', err.code === 1 ? 'הגישה למיקום נדחתה' : 'לא הצלחתי לקבל מיקום'),
       { enableHighAccuracy: true, timeout: 15000 });
   });
   $('#save-loc').addEventListener('click', () => {
@@ -777,8 +710,6 @@ function init() {
   $('#nodown').addEventListener('change', e => { S.noDownscale = e.target.checked; clearCache(); });
   $('#cell').addEventListener('change', e => { S.cell = e.target.value; clearCache(); });
   $('#fdays').addEventListener('change', e => { S.forecastDays = Math.max(1, Math.min(16, +e.target.value || 7)); e.target.value = S.forecastDays; updateCost(); });
-  $('#pdays').addEventListener('change', e => { S.pastDays = Math.max(0, Math.min(92, +e.target.value || 0)); e.target.value = S.pastDays; });
-  $('#sens').addEventListener('click', runSensitivity);
   $('#diag').addEventListener('click', runDiagnostics);
 
   // keys
@@ -792,11 +723,9 @@ function init() {
     out.className = 'msg ' + (r.ok ? 'ok' : 'err'); out.textContent = r.ok ? 'המפתח תקין' : r.error;
   }));
   $('#remember-keys').addEventListener('change', e => { if (e.target.checked && !confirm('המפתחות יישמרו בדפדפן הזה, וכל מי שמשתמש בו יוכל לקרוא אותם. להמשיך?')) e.target.checked = false; saveKeys(); });
-  $('#forget-keys').addEventListener('click', () => { keys.om = keys.ims = ''; $('#key-om').value = $('#key-ims').value = ''; $('#remember-keys').checked = false; store.del('keys'); clearCache(); });
+  $('#forget-keys').addEventListener('click', () => { keys.om = ''; $('#key-om').value = ''; $('#remember-keys').checked = false; store.del('keys'); clearCache(); });
 
   // import / export
-  $('#import-file').addEventListener('change', async e => { const f = e.target.files[0]; if (f) importText(await f.text(), f.name); e.target.value = ''; });
-  $('#import-go').addEventListener('click', () => importText($('#import-text').value, 'הדבקה'));
   $('#export-csv').addEventListener('click', () => download('forecast.csv', L.toCSV(exportRows()), 'text/csv'));
   $('#export-json').addEventListener('click', () => download('forecast.json', JSON.stringify(exportRows(), null, 1), 'application/json'));
 

@@ -219,9 +219,9 @@ details.tbl > summary::before { content: ""; width: 6px; height: 6px; border-inl
 details.tbl[open] > summary::before { transform: rotate(-135deg); }
 
 /* ---------- radar ---------- */
-:root { --rv-bg: #e9ebee; --chip: rgba(255, 255, 255, 0.92); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --rv-bg: #202326; --chip: rgba(30, 30, 30, 0.9); } }
-:root[data-theme="dark"] { --rv-bg: #202326; --chip: rgba(30, 30, 30, 0.9); }
+:root { --rv-bg: #d9e3ec; --rv-sea: #d9e3ec; --rv-land: #f4f4f1; --rv-coast: #aab6c2; --rv-border: #8e959e; --chip: rgba(255, 255, 255, 0.92); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --rv-bg: #17202a; --rv-sea: #17202a; --rv-land: #26282b; --rv-coast: #3d4752; --rv-border: #6b727b; --chip: rgba(30, 30, 30, 0.9); } }
+:root[data-theme="dark"] { --rv-bg: #17202a; --rv-sea: #17202a; --rv-land: #26282b; --rv-coast: #3d4752; --rv-border: #6b727b; --chip: rgba(30, 30, 30, 0.9); }
 #tab-radar .rv-summary { margin-top: 20px; min-height: 56px; }
 .rv-summary p { margin: 0 0 4px; color: var(--text-2); }
 .rv-summary .rv-big { font-size: 18px; line-height: 26px; color: var(--text); }
@@ -241,3 +241,61 @@ details.tbl[open] > summary::before { transform: rotate(-135deg); }
 .rv-plot .rv-msg { position: absolute; inset-inline: 60px; top: 44px; margin: 0; }
 .rv-controls { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .rv-slider { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; accent-color: var(--accent); direction: ltr; }
+
+/* ---------- simplified header ---------- */
+.top { padding-bottom: 8px; }
+.loc-row { margin-top: 8px; }
+.loc-row .btn { flex: none; }
+.status-row { display: flex; align-items: center; gap: 12px; min-height: 28px; margin-top: 6px; }
+.status { margin: 0; font-size: 13px; line-height: 20px; color: var(--muted); }
+.status:empty { display: none; }
+.status.err { color: var(--err); }
+.link-btn { border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; padding: 8px 4px; min-height: 36px; cursor: pointer; }
+.sec-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sec-head h2 { margin: 24px 0 8px; }
+.charts-head { margin-top: 20px; }
+.charts-head .seg { margin-top: 0; }
+.lead .sec-head { align-items: flex-start; }
+
+/* ---------- help ---------- */
+.help-btn { flex: none; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-2); background: var(--surface); color: var(--text-2); font: 500 15px/1 var(--font); cursor: pointer; display: inline-grid; place-items: center; padding: 0; position: relative; }
+.help-btn::after { content: ""; position: absolute; inset: -6px; } /* 44px touch target */
+.help-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.help-dialog { width: min(92vw, 520px); max-height: 80vh; border: 1px solid var(--line-2); border-radius: 14px; padding: 0; background: var(--surface); color: var(--text); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); }
+.help-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.help-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 12px 0 20px; padding-inline-start: 20px; }
+.help-head h2 { margin: 8px 0; font-size: 17px; }
+.help-close { width: 44px; height: 44px; border: 0; background: none; color: var(--text-2); font-size: 26px; line-height: 1; cursor: pointer; border-radius: 8px; }
+.help-body { padding: 0 20px 20px; overflow-y: auto; }
+.help-body p { margin: 8px 0; color: var(--text-2); line-height: 1.65; }
+.help-body b { color: var(--text); font-weight: 500; }
+
+/* ---------- collapsible ---------- */
+details.fold > summary, details.fold-sec > summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; cursor: pointer; list-style: none; }
+details.fold > summary::-webkit-details-marker, details.fold-sec > summary::-webkit-details-marker { display: none; }
+details.fold > summary { font-size: 15px; font-weight: 500; }
+details.fold > summary::after, details.fold-sec > summary::after { content: ""; width: 8px; height: 8px; border-inline-end: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .15s; margin-inline-start: 12px; }
+details[open].fold > summary::after, details[open].fold-sec > summary::after { transform: rotate(-135deg); }
+details.fold[open] > summary { margin-bottom: 8px; }
+details.fold-sec { margin-top: 16px; border-top: 1px solid var(--line); }
+details.fold-sec > summary h2 { margin: 12px 0; }
+.card h3:first-child { margin-top: 0; }
+
+/* ---------- radar map (Leaflet) ---------- */
+.rv-map { width: 100%; height: 420px; background: var(--rv-bg); }
+.rv-plot .leaflet-container { font: 12px/1.4 var(--font); background: var(--rv-bg); }
+.rv-plot .rv-time-chip { z-index: 500; inset-inline-start: auto; inset-inline-end: 8px; }
+.rv-home-btn { position: absolute; z-index: 500; top: 88px; left: 10px; width: 34px; height: 34px; border-radius: 4px; border: 2px solid rgba(0, 0, 0, 0.2); background: #fff; color: #333; display: grid; place-items: center; padding: 0; cursor: pointer; }
+.rv-plot .rv-msg { z-index: 600; inset-inline: 56px; top: 48px; }
+.leaflet-control-zoom a { width: 34px !important; height: 34px !important; line-height: 32px !important; }
+.rv-osm { filter: grayscale(1) contrast(0.9) brightness(1.05); }
+.rv-ring { stroke: var(--text-2); stroke-opacity: 0.6; }
+.rv-ring-label { color: var(--text-2); font-size: 11px; white-space: nowrap; text-shadow: 0 0 3px var(--surface), 0 0 3px var(--surface); }
+.rv-arrow { stroke: var(--accent); stroke-linecap: round; }
+.rv-arrow-casing { stroke: var(--surface); stroke-linecap: round; }
+.rv-arrow-head span { display: block; width: 0; height: 0; margin: 0 auto; border-left: 8px solid transparent; border-right: 8px solid transparent; border-bottom: 16px solid var(--accent); transform-origin: 50% 60%; }
+.rv-point { stroke: var(--surface); fill: var(--text); }
+.leaflet-control-attribution { font-size: 10px; direction: ltr; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .rv-home-btn { background: #2a2a2a; color: #ddd; border-color: rgba(255, 255, 255, 0.2); } }
+.rv-plot .rv-time-chip { inset-inline-start: 8px; inset-inline-end: auto; }
+.msg:empty { display: none; }

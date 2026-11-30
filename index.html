@@ -5,70 +5,59 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tilecache.rainviewer.com https://tile.openstreetmap.org; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https://api.open-meteo.com https://ensemble-api.open-meteo.com https://previous-runs-api.open-meteo.com https://archive-api.open-meteo.com https://customer-api.open-meteo.com https://customer-ensemble-api.open-meteo.com https://customer-previous-runs-api.open-meteo.com https://customer-archive-api.open-meteo.com https://api.ims.gov.il https://api.rainviewer.com">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tilecache.rainviewer.com https://a.basemaps.cartocdn.com https://b.basemaps.cartocdn.com https://c.basemaps.cartocdn.com https://d.basemaps.cartocdn.com https://tile.openstreetmap.org; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https://api.open-meteo.com https://ensemble-api.open-meteo.com https://previous-runs-api.open-meteo.com https://archive-api.open-meteo.com https://customer-api.open-meteo.com https://customer-ensemble-api.open-meteo.com https://customer-previous-runs-api.open-meteo.com https://customer-archive-api.open-meteo.com https://api.rainviewer.com">
 <meta name="color-scheme" content="light dark">
 <title>תחזית לנקודה</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="css/app.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3' fill='%232c5d8a'/%3E%3Ccircle cx='8' cy='8' r='6.5' fill='none' stroke='%232c5d8a' stroke-width='1.2'/%3E%3C/svg%3E">
 </head>
 <body>
 <header class="top">
-  <div class="wrap top-row">
-    <div class="mark"><span class="pin" aria-hidden="true"></span>תחזית לנקודה</div>
-    <div class="refresh-box">
-      <button type="button" id="refresh" class="btn primary">משוך עדכון</button>
-    </div>
-  </div>
   <div class="wrap">
+    <div class="top-row">
+      <div class="mark"><span class="pin" aria-hidden="true"></span>תחזית לנקודה</div>
+      <button type="button" class="help-btn" data-help="start" aria-label="עזרה: איך מתחילים">?</button>
+    </div>
     <form id="loc-form" class="loc" autocomplete="off">
-      <label class="sr" for="loc-input">קואורדינטות</label>
-      <input id="loc-input" name="loc" type="text" inputmode="text" dir="ltr" placeholder="32.0853, 34.7818 או קישור מפות" spellcheck="false">
-      <button type="submit" class="btn">החל</button>
+      <label class="sr" for="loc-input">מיקום</label>
+      <input id="loc-input" name="loc" type="text" dir="ltr" placeholder="קואורדינטות או קישור Google Maps" spellcheck="false">
+      <button type="submit" class="btn primary">הצג</button>
     </form>
     <div class="loc-row">
-      <label class="sr" for="loc-label">שם</label>
-      <input id="loc-label" type="text" placeholder="שם (אופציונלי)" maxlength="40">
       <button type="button" id="geo" class="btn quiet">המיקום שלי</button>
-      <button type="button" id="save-loc" class="btn quiet">שמור</button>
       <select id="saved" aria-label="מיקומים שמורים" hidden></select>
     </div>
-    <p id="loc-msg" class="msg" role="status"></p>
-    <p id="cost" class="muted small"></p>
-    <p id="done-msg" class="msg" role="status" hidden></p>
+    <div class="status-row">
+      <p id="status" class="status" role="status"></p>
+      <button type="button" id="refresh" class="link-btn" hidden>רענן</button>
+    </div>
   </div>
 </header>
-  <nav class="tabs" role="tablist" aria-label="לשוניות">
-    <button type="button" role="tab" id="tab-summary-btn" aria-controls="tab-summary" aria-selected="true">סיכום</button>
-    <button type="button" role="tab" aria-controls="tab-radar" aria-selected="false" tabindex="-1">מכ״ם</button>
-    <button type="button" role="tab" aria-controls="tab-forecast" aria-selected="false" tabindex="-1">תחזית</button>
-    <button type="button" role="tab" aria-controls="tab-ensemble" aria-selected="false" tabindex="-1">אנסמבל</button>
-    <button type="button" role="tab" aria-controls="tab-fog" aria-selected="false" tabindex="-1">ערפל</button>
-    <button type="button" role="tab" aria-controls="tab-verify" aria-selected="false" tabindex="-1">אימות</button>
-    <button type="button" role="tab" id="tab-settings-btn" aria-controls="tab-settings" aria-selected="false" tabindex="-1">הגדרות</button>
-  </nav>
+<nav class="tabs" role="tablist" aria-label="לשוניות">
+  <button type="button" role="tab" id="tab-summary-btn" aria-controls="tab-summary" aria-selected="true">סיכום</button>
+  <button type="button" role="tab" aria-controls="tab-radar" aria-selected="false" tabindex="-1">מכ״ם</button>
+  <button type="button" role="tab" aria-controls="tab-models" aria-selected="false" tabindex="-1">מודלים</button>
+  <button type="button" role="tab" id="tab-settings-btn" aria-controls="tab-settings" aria-selected="false" tabindex="-1">הגדרות</button>
+</nav>
 
 <main class="wrap">
   <section id="tab-summary" role="tabpanel" aria-labelledby="tab-summary-btn"></section>
   <section id="tab-radar" role="tabpanel" hidden></section>
-  <section id="tab-forecast" role="tabpanel" hidden></section>
-  <section id="tab-ensemble" role="tabpanel" hidden></section>
-  <section id="tab-fog" role="tabpanel" hidden></section>
-  <section id="tab-verify" role="tabpanel" hidden></section>
+  <section id="tab-models" role="tabpanel" hidden>
+    <div id="models-main"></div>
+    <div id="models-verify"></div>
+  </section>
   <section id="tab-settings" role="tabpanel" aria-labelledby="tab-settings-btn" hidden>
+    <div class="sec-head"><h2>הגדרות</h2><button type="button" class="help-btn" data-help="settings" aria-label="עזרה: הגדרות">?</button></div>
+
     <div class="card">
-      <h2>מיקום</h2>
-      <div class="grid-form">
-        <label>אזור זמן<input id="tz" type="text" dir="ltr" placeholder="auto"></label>
-        <label>גובה בפועל (מ׳)<input id="elev" type="number" dir="ltr" placeholder="אוטומטי"></label>
-        <label>בחירת תא<select id="cell"><option value="land">land</option><option value="sea">sea</option><option value="nearest">nearest</option></select></label>
-        <label>ימי תחזית<input id="fdays" type="number" min="1" max="16" value="7" dir="ltr"></label>
-        <label>ימים אחורה<input id="pdays" type="number" min="0" max="92" value="1" dir="ltr"></label>
+      <h3>שמירת מיקום</h3>
+      <div class="key-row">
+        <label class="sr" for="loc-label">שם למיקום</label>
+        <input id="loc-label" type="text" placeholder="שם, למשל: הבית" maxlength="40">
+        <button type="button" id="save-loc" class="btn quiet">שמור</button>
       </div>
-      <label class="check"><input type="checkbox" id="nodown"> בטל הורדת סקאלה לפי גובה (elevation=nan)</label>
-      <div class="row-actions">
-        <button type="button" id="sens" class="btn quiet">בדיקת רגישות לגובה ולתא</button>
-      </div>
-      <div id="sens-out"></div>
       <label class="check"><input type="checkbox" id="remember-loc"> זכור מיקומים שמורים במכשיר הזה</label>
       <div class="row-actions">
         <button type="button" id="forget-loc" class="btn quiet" hidden>מחק מיקומים שמורים</button>
@@ -76,72 +65,71 @@
       </div>
     </div>
 
-    <div class="card">
-      <h2>מפתחות</h2>
-      <form id="keys-form" autocomplete="off">
-        <label for="key-om">מפתח Open-Meteo <span class="muted small">אופציונלי, לשימוש מסחרי בלבד</span></label>
-        <div class="key-row">
-          <input id="key-om" type="password" dir="ltr" spellcheck="false">
-          <button type="button" class="btn quiet" data-reveal="key-om" aria-pressed="false">הצג</button>
-          <button type="button" class="btn quiet" data-test="om">בדוק מפתח</button>
-        </div>
-        <p id="test-om" class="msg" role="status"></p>
-        <div id="ims-box" hidden>
-        <label for="key-ims">טוקן IMS <span class="muted small">נדרש למדידות תחנה</span></label>
-        <div class="key-row">
-          <input id="key-ims" type="password" dir="ltr" spellcheck="false">
-          <button type="button" class="btn quiet" data-reveal="key-ims" aria-pressed="false">הצג</button>
-          <button type="button" class="btn quiet" data-test="ims">בדוק מפתח</button>
-        </div>
-        <p id="test-ims" class="msg" role="status"></p>
-        </div>
-        <label class="check"><input type="checkbox" id="remember-keys"> זכור במכשיר הזה</label>
-        <button type="button" id="forget-keys" class="btn quiet">שכח מפתחות</button>
-      </form>
-      <p class="muted small">ברירת המחדל: המפתחות נשמרים רק בזיכרון הדף ונעלמים ברענון</p>
-    </div>
+    <details class="card fold">
+      <summary>דיוק המיקום</summary>
+      <div class="grid-form">
+        <label>גובה בפועל (מ׳)<input id="elev" type="number" dir="ltr" placeholder="אוטומטי"></label>
+        <label>ימי תחזית<input id="fdays" type="number" min="1" max="16" value="7" dir="ltr"></label>
+        <label>אזור זמן<input id="tz" type="text" dir="ltr" placeholder="אוטומטי"></label>
+        <label>בחירת תא במודל<select id="cell"><option value="land">יבשה</option><option value="sea">ים</option><option value="nearest">הקרוב ביותר</option></select></label>
+      </div>
+      <label class="check"><input type="checkbox" id="nodown"> בלי תיקון טמפרטורה לפי גובה</label>
+    </details>
 
-    <div class="card">
-      <h2>מודלים</h2>
-      <h3>דטרמיניסטיים</h3>
+    <details class="card fold">
+      <summary>מודלים</summary>
+      <h3>מודלים רגילים</h3>
       <div id="fc-models" class="checks"></div>
       <h3>אנסמבל</h3>
       <div id="en-models" class="checks"></div>
-      <p class="muted small">כל מודל נמשך בבקשה נפרדת. מודל שלא מחזיר נתונים לנקודה, או שהמזהה שלו נדחה, מדולג בפעם הבאה</p>
-    </div>
+      <p id="cost" class="muted small"></p>
+    </details>
 
-    <div class="card">
-      <h2>משיכה אחרונה</h2>
+    <details class="card fold">
+      <summary>מפתח Open-Meteo</summary>
+      <form id="keys-form" autocomplete="off">
+        <label for="key-om">נדרש רק לשימוש מסחרי</label>
+        <div class="key-row">
+          <input id="key-om" type="password" dir="ltr" spellcheck="false">
+          <button type="button" class="btn quiet" data-reveal="key-om" aria-pressed="false">הצג</button>
+          <button type="button" class="btn quiet" data-test="om">בדוק</button>
+        </div>
+        <p id="test-om" class="msg" role="status"></p>
+        <label class="check"><input type="checkbox" id="remember-keys"> זכור במכשיר הזה</label>
+        <button type="button" id="forget-keys" class="btn quiet">שכח מפתח</button>
+      </form>
+    </details>
+
+    <details class="card fold">
+      <summary>ייצוא נתונים</summary>
+      <div class="row-actions">
+        <button type="button" id="export-csv" class="btn quiet">CSV</button>
+        <button type="button" id="export-json" class="btn quiet">JSON</button>
+      </div>
+    </details>
+
+    <details class="card fold">
+      <summary>פרטים טכניים</summary>
+      <h3>משיכה אחרונה</h3>
       <div id="fetch-log"><p class="muted">עוד לא בוצעה משיכה</p></div>
-    </div>
-
-    <div class="card">
-      <h2>בדיקת היתכנות</h2>
-      <p class="muted small">בודק מהדפדפן הזה אם כל API עונה ומאפשר CORS, ואילו עמודות חוזרות</p>
+      <h3>בדיקת חיבור לשירותים</h3>
       <button type="button" id="diag" class="btn quiet">הרץ בדיקה</button>
       <div id="diag-out"></div>
-    </div>
-
-    <div class="card">
-      <h2>ייבוא וייצוא</h2>
-      <label for="import-file">קובץ CSV או JSON מ-Open-Meteo</label>
-      <input id="import-file" type="file">
-      <label for="import-text">או הדבק את התוכן</label>
-      <textarea id="import-text" rows="4" dir="ltr" spellcheck="false"></textarea>
-      <button type="button" id="import-go" class="btn quiet">טען</button>
-      <p id="import-msg" class="msg" role="status"></p>
-      <div class="row-actions">
-        <button type="button" id="export-csv" class="btn quiet">ייצוא CSV</button>
-        <button type="button" id="export-json" class="btn quiet">ייצוא JSON</button>
-      </div>
-    </div>
+    </details>
   </section>
 </main>
 
 <footer class="wrap foot">
-  <p>נתוני מזג אוויר: <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo.com</a>, ברישיון <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer">CC BY 4.0</a>. ייחוס לאימות: ERA5 מ-Copernicus דרך Open-Meteo</p>
-  <p>הקואורדינטות והמפתחות לא נשלחים לשום מקום חוץ מ-Open-Meteo. ל-RainViewer ול-OpenStreetMap נשלחים רק מספרי אריחי המפה שמוצגים, כלומר האזור שעל המסך, ולא הנקודה. מכ״ם: <a href="https://www.rainviewer.com/" rel="noopener noreferrer">RainViewer</a>. מפה: © <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a></p>
+  <p>תחזית: <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo</a> (CC BY 4.0). מכ״ם: <a href="https://www.rainviewer.com/" rel="noopener noreferrer">RainViewer</a>. מפה: © <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a>, <a href="https://carto.com/attributions" rel="noopener noreferrer">CARTO</a></p>
+  <p>המיקום לא נשמר ונשלח רק לשירות התחזית. לשירותי המפה והמכ״ם נשלח רק האזור שמוצג על המסך</p>
 </footer>
+
+<dialog id="help-dialog" class="help-dialog" aria-labelledby="help-title">
+  <div class="help-head"><h2 id="help-title" class="help-title"></h2><button type="button" class="help-close" aria-label="סגור">×</button></div>
+  <div class="help-body"></div>
+</dialog>
+
+<script src="vendor/leaflet/leaflet.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

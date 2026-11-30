@@ -131,8 +131,7 @@ There is no token, so only the 401 response is verified. Assumed structure:
 
 ## Basemap (not verified live)
 
-OpenStreetMap standard tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`) under the radar, drawn greyscale
-(inverted in dark mode). Chosen because they show Hebrew names inside Israel. They are requested with the page origin as
-Referer, as the OSM tile usage policy asks, and the attribution is shown on the map. The host could not be reached from
-the build environment (not on its allowlist), so only mocked tiles were tested; the layout, pan and zoom were checked
-in a phone-size browser.
+The radar map uses Leaflet 1.9.4 (vendored in `vendor/leaflet`, BSD-2-Clause) with CARTO `light_all` / `dark_all`
+tiles (`https://{a-d}.basemaps.cartocdn.com/...`, English and local names). If four CARTO tiles fail before any load,
+the map switches to OpenStreetMap standard tiles (drawn greyscale). Neither host was reachable from the build environment,
+so only mocked tiles were tested; a browser test covers the fallback.

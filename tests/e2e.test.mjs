@@ -1,4 +1,4 @@
-// Phone-size browser test against mocked APIs. Run: node --test tests/e2e.test.mjs
+// Phone-size browser tests against mocked APIs. Run: node --test tests/e2e.test.mjs
 // Set SHOTS=dir to save screenshots.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -6,13 +6,12 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { createRequire } from 'node:module';
-const { chromium } = createRequire(import.meta.url)('playwright'); // pre-installed globally or via npm
 import { respond, rainviewer, osmTile, NEUTRAL } from './mock.mjs';
+const { chromium } = createRequire(import.meta.url)('playwright'); // pre-installed globally or via npm
 
 const root = new URL('..', import.meta.url).pathname;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
-let server, base, browser, osmCalls = 0;
-const calls = [];
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png' };
+let server, base, browser;
 
 before(async () => {
   server = createServer(async (req, res) => {
@@ -28,116 +27,121 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function page() {
+async function page({ blockCarto = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'he-IL', isMobile: true, hasTouch: true });
-  await ctx.route(/open-meteo\.com|api\.ims\.gov\.il/, async route => {
+  const calls = [];
+  await ctx.route(/open-meteo\.com/, async route => {
     const req = route.request();
     calls.push(req.url());
     const r = respond(req.url(), { headers: req.headers() });
     await route.fulfill({ status: r.status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(r.body) });
   });
   await ctx.route(/rainviewer\.com/, async route => {
+    calls.push(route.request().url());
     const r = rainviewer(route.request().url(), { lat: NEUTRAL.lat, lon: NEUTRAL.lon, kmh: 40 });
     await route.fulfill({ status: r.status, contentType: r.type, headers: { 'Access-Control-Allow-Origin': '*' }, body: r.body });
   });
-  await ctx.route(/tile\.openstreetmap\.org/, async route => { osmCalls++; await route.fulfill({ status: 200, contentType: 'image/png', body: osmTile() }); });
+  await ctx.route(/basemaps\.cartocdn\.com|tile\.openstreetmap\.org/, async route => {
+    calls.push(route.request().url());
+    if (blockCarto && /cartocdn/.test(route.request().url())) return route.abort();
+    await route.fulfill({ status: 200, contentType: 'image/png', body: osmTile() });
+  });
+  await ctx.route(/api\.ims\.gov\.il/, route => { calls.push(route.request().url()); return route.abort(); });
   const p = await ctx.newPage();
   const errors = [];
   p.on('pageerror', e => errors.push(e.message));
-  // 400s from the ID-fallback mock are expected and logged by the browser as resource errors
+  // 400s from the ID-fallback mock and aborted test routes are expected resource errors
   p.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   await p.goto(base);
-  return { p, ctx, errors };
+  return { p, ctx, errors, calls };
 }
 const shot = async (p, name) => { if (process.env.SHOTS) await p.screenshot({ path: join(process.env.SHOTS, name + '.png'), fullPage: true }); };
+const done = p => p.waitForFunction(() => /עודכן/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
 
-test('load, location, keys, refresh, fog, verification', async () => {
-  const { p, ctx, errors } = await page();
-  assert.match(await p.textContent('#tab-summary'), /הזן קואורדינטות/);
+test('one field: paste a location and the forecast loads', async () => {
+  const { p, ctx, errors, calls } = await page();
+  assert.match(await p.textContent('#tab-summary'), /הדבק קואורדינטות/);
   assert.equal(await p.getAttribute('meta[name="robots"]', 'content'), 'noindex, nofollow');
+  assert.equal(await p.locator('[role="tab"]').count(), 4);
 
-  // invalid then valid location
   await p.fill('#loc-input', '95, 10');
   await p.click('#loc-form button[type="submit"]');
-  assert.match(await p.textContent('#loc-msg'), /רוחב/);
+  assert.match(await p.textContent('#status'), /רוחב/);
+
   await p.fill('#loc-input', `https://www.google.com/maps/@${NEUTRAL.lat},${NEUTRAL.lon},14z`);
   await p.click('#loc-form button[type="submit"]');
-  assert.match(await p.textContent('#loc-msg'), /32\.0853/);
+  await done(p);
   assert.ok(!p.url().includes('32.08'), 'coordinates must not enter the page URL');
+  assert.equal(await p.isVisible('#refresh'), true);
 
-  // keys (memory only by default); the IMS field is hidden while IMS_ENABLED is false
-  await p.click('#tab-settings-btn');
-  assert.equal(await p.isVisible('#key-ims'), false);
-  await p.fill('#key-om', 'FAKE-KEY-123');
-  await p.dispatchEvent('#key-om', 'change');
-  assert.equal(await p.evaluate(() => localStorage.getItem('keys')), null);
-  await p.fill('#key-om', '');
-  await p.dispatchEvent('#key-om', 'change');
+  const sum = await p.textContent('#tab-summary');
+  assert.match(sum, /הסכמה/);
+  assert.match(sum, /גשם ב-24 השעות הקרובות/);
+  assert.match(sum, /ערפל ב-24 השעות הקרובות\s*(אפשרי|סביר)/, 'mock has fog every morning');
+  assert.ok(await p.locator('#tab-summary svg.cf-svg').count() >= 3, 'summary charts drawn');
+  await shot(p, 'summary');
 
-  await p.click('#refresh');
-  await p.waitForFunction(() => !document.querySelector('#done-msg').hidden, null, { timeout: 30000 });
-  const done = await p.textContent('#done-msg');
-  assert.match(done, /עודכן/);
+  // technical details live in settings, folded
   const log = await p.textContent('#fetch-log');
   assert.match(log, /מזהה לא תקין, מנסה את הבא/, 'ensemble ID fallback logged');
   assert.match(log, /אין כיסוי לנקודה/, 'no-coverage model logged');
-  assert.match(log, /cloud_cover_mid/, 'dropped variable shown, not hidden');
-  assert.ok(!log.includes('FAKE-KEY'), 'no key in log');
+  assert.match(log, /cloud_cover_mid/, 'dropped variable recorded');
+
+  // key stays in memory only
+  await p.click('#tab-settings-btn');
+  await p.click('details.fold:has(#key-om) > summary');
+  await p.fill('#key-om', 'FAKE-KEY-123');
+  await p.dispatchEvent('#key-om', 'change');
+  assert.equal(await p.evaluate(() => localStorage.getItem('keys')), null);
+  await p.fill('#key-om', ''); await p.dispatchEvent('#key-om', 'change');
+  assert.ok(!(await p.textContent('#fetch-log')).includes('FAKE-KEY'));
   await shot(p, 'settings');
 
-  await p.click('#tab-summary-btn');
-  const sum = await p.textContent('#tab-summary');
-  assert.match(sum, /הסכמה/);
-  assert.match(sum, /גשם ב-24 שעות/);
-  assert.ok(await p.locator("#tab-summary svg.cf-svg").count() >= 4, "summary charts drawn");
-  await shot(p, 'summary');
-
-  await p.click('[aria-controls="tab-fog"]');
-  await p.click('#tab-fog [data-win="168"]');
-  const fog = await p.textContent('#tab-fog');
-  assert.match(fog, /שעות מסומנות/);
-  assert.ok(/רוח חלשה|קוד 45\/48|טל קרוב/.test(fog), 'fog hours flagged');
-  await shot(p, 'fog');
-
-  await p.click('[aria-controls="tab-ensemble"]');
-  assert.match(await p.textContent('#tab-ensemble'), /חברים/);
-  await shot(p, 'ensemble');
-
-  await p.click('[aria-controls="tab-verify"]');
+  // models tab: charts and accuracy check
+  await p.click('[aria-controls="tab-models"]');
+  assert.ok(await p.locator('#models-main svg.cf-svg').count() >= 4, 'model charts drawn');
+  await p.click('details[data-fold="verify"] > summary');
   await p.click('#verify-run');
-  await p.waitForFunction(() => /ייחוס: ERA5/.test(document.querySelector('#tab-verify').textContent), null, { timeout: 60000 });
-  const ver = await p.textContent('#tab-verify');
+  await p.waitForFunction(() => /ייחוס: ERA5/.test(document.querySelector('#models-verify').textContent), null, { timeout: 60000 });
+  assert.match(await p.textContent('#models-verify'), /MAE יום 1/);
+  assert.ok(await p.isVisible('#verify-run'), 'verify section stays open after re-render');
+  await shot(p, 'models');
   assert.ok(!calls.some(u => u.includes('api.ims.gov.il')), 'IMS is not called');
-  assert.match(ver, /MAE יום 1/);
-  await p.check('#use-weights');
-  await shot(p, 'verify');
 
-  // no horizontal page scroll at phone width
   const sw = await p.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(sw <= 390, 'page scroll width ' + sw);
-  assert.deepEqual(errors, []);
 
-  // changing location clears data
+  // a new location fetches again
+  const n = calls.length;
   await p.fill('#loc-input', '-33.8688, 151.2093');
   await p.click('#loc-form button[type="submit"]');
-  await p.click('#tab-summary-btn');
-  assert.match(await p.textContent('#tab-summary'), /אין עדיין נתונים/);
-  await ctx.close();
-});
-
-test('import CSV by paste', async () => {
-  const { p, ctx, errors } = await page();
-  await p.click('#tab-settings-btn');
-  const csv = await readFile(join(root, 'fixtures/forecast_multi.csv'), 'utf8');
-  await p.fill('#import-text', csv);
-  await p.click('#import-go');
-  assert.match(await p.textContent('#import-msg'), /נטען: icon_seamless/);
+  await done(p);
+  assert.ok(calls.length > n);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
 
-test('radar: map overlay, moving rain detected, pan and zoom', async () => {
+test('help: "?" opens a modal and closes', async () => {
   const { p, ctx, errors } = await page();
+  await p.click('.top .help-btn');
+  assert.equal(await p.isVisible('#help-dialog'), true);
+  assert.match(await p.textContent('#help-dialog .help-title'), /איך מתחילים/);
+  await shot(p, 'help');
+  await p.click('#help-dialog .help-close');
+  assert.equal(await p.isVisible('#help-dialog'), false);
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await done(p);
+  await p.click('#tab-summary [data-help="summary"]');
+  assert.match(await p.textContent('#help-dialog .help-body'), /הסכמה/);
+  await p.keyboard.press('Escape');
+  assert.equal(await p.isVisible('#help-dialog'), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('radar: Leaflet map with external basemap, moving rain detected', async () => {
+  const { p, ctx, errors, calls } = await page();
   await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
   await p.click('#loc-form button[type="submit"]');
   await p.click('[aria-controls="tab-radar"]');
@@ -146,21 +150,24 @@ test('radar: map overlay, moving rain detected, pan and zoom', async () => {
   assert.match(txt, /נע לכיוון מזרח/, txt);
   const kmh = +txt.match(/בערך\s*(\d+)/)[1];
   assert.ok(kmh >= 30 && kmh <= 50, `speed ${kmh} (true 40)`);
-  assert.ok(osmCalls > 0, 'basemap tiles requested');
-  assert.match(await p.textContent('#tab-radar .rv-attr'), /OpenStreetMap/);
+  await p.waitForFunction(() => document.querySelectorAll('#tab-radar .leaflet-tile-loaded').length > 4, null, { timeout: 15000 });
+  assert.ok(calls.some(u => /basemaps\.cartocdn\.com/.test(u)), 'CARTO basemap requested');
+  assert.equal(await p.locator('#tab-radar .rv-arrow').count(), 1, 'motion arrow drawn');
+  assert.match(await p.textContent('#tab-radar .leaflet-control-attribution'), /OpenStreetMap/);
   await shot(p, 'radar-map');
-  // zoom buttons and drag keep working, home recenters
-  const box = await p.locator('#tab-radar canvas').boundingBox();
-  await p.click('#tab-radar [data-act="in"]');
-  await p.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await p.mouse.down(); await p.mouse.move(box.x + box.width / 2 + 80, box.y + box.height / 2 + 40, { steps: 5 }); await p.mouse.up();
-  const R1 = await p.evaluate(async () => { const { radarState } = await import('/js/radar.js'); const R = radarState(); return { zf: R.zf, c: R.center, loc: R.loc }; });
-  assert.equal(R1.zf, 8);
-  assert.ok(R1.c.lon < R1.loc.lon, 'dragging right moves the view west');
-  await p.click('#tab-radar [data-act="home"]');
-  const R2 = await p.evaluate(async () => { const { radarState } = await import('/js/radar.js'); const R = radarState(); return { zf: R.zf, c: R.center, loc: R.loc }; });
-  assert.equal(R2.zf, 7); assert.ok(Math.abs(R2.c.lon - R2.loc.lon) < 1e-9);
-  await shot(p, 'radar-map-zoomed');
+  await p.click('#tab-radar .leaflet-control-zoom-in');
+  await p.click('#tab-radar .rv-home-btn');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('radar: falls back to OpenStreetMap when CARTO is blocked', async () => {
+  const { p, ctx, errors, calls } = await page({ blockCarto: true });
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await p.click('[aria-controls="tab-radar"]');
+  await p.waitForFunction(() => document.querySelectorAll('#tab-radar .rv-osm .leaflet-tile-loaded').length > 2, null, { timeout: 15000 });
+  assert.ok(calls.some(u => /tile\.openstreetmap\.org/.test(u)), 'OSM requested after CARTO failed');
   assert.deepEqual(errors, []);
   await ctx.close();
 });
