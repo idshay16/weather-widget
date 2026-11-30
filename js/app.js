@@ -339,6 +339,8 @@ function windowRain(D, idx, thr = 0.1) {
 }
 
 // ---------- formatting ----------
+// "ביום ג׳ 06:00": the weekday label already starts with "יום", so the prefix is just ב
+function atTime(t) { return 'ב' + timeLabel(t); }
 function timeLabel(t, withDay = true) {
   const d = new Date(t + ':00Z');
   const hh = t.slice(11, 16);
@@ -397,7 +399,7 @@ function rainProbCfg(rows) {
 }
 
 function fogCfg(rows) {
-  return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: v => String(Math.round(v)), refs: [{ v: 30, label: 'אפשרי' }, { v: 60, label: 'סביר' }] },
+  return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: fPct, refs: [{ v: 30 }, { v: 60 }] },
     series: [{ name: 'סיכוי לערפל', type: 'bars', cls: 's-fog', vals: rows.map(r => r.fog ?? null) }],
     tip: i => { const r = rows[i]; return [{ name: 'סיכוי משולב', cls: 's-fog', value: r.fog == null ? null : fPct(r.fog) }, { name: 'מודלים שמסמנים', value: r.fogN ? r.fogModels + ' מתוך ' + r.fogN : null }, { name: 'ריצות אנסמבל', value: r.fogEns == null ? null : fPct(r.fogEns) }]; },
     label: 'סיכוי לערפל' };
@@ -462,9 +464,10 @@ function renderSummary(D) {
   const tot = ens ? windowRain(D, W24.idx) : null;
   const fogMax = W24.rows.reduce((b, r) => { const v = fogOf(r) ?? -1; return v > b.v ? { v, t: r.t } : b; }, { v: -1, t: null });
   const fogInWin = Wn.rows.some(r => (fogOf(r) ?? 0) >= 30);
+  const rainInWin = Wn.rows.some(r => (r.rain[0] ?? 0) >= 5 || (r.pq?.p90 ?? 0) >= 0.1 || (r.precDet ?? 0) >= 0.1);
   const lo = now?.range?.lo ?? null, hi = now?.range?.hi ?? null;
   const how = autoOn() && S.verify.blend?.[1]?.enough ? (S.verify.blend[1].useSkill ? 'משוקלל לפי דיוק המודלים בחודש האחרון' : 'כל המודלים במשקל שווה (שקלול לפי דיוק לא שיפר כאן)') : 'כל המודלים במשקל שווה';
-  const fogLine = fogMax.v >= 60 ? `סביר ב-${esc(timeLabel(fogMax.t))}` : fogMax.v >= 30 ? `אפשרי ב-${esc(timeLabel(fogMax.t))}` : 'אין סימנים';
+  const fogLine = fogMax.v >= 30 ? `<b>${fogMax.v >= 60 ? 'סביר' : 'אפשרי'}</b> · ${bdi(pct(fogMax.v), true)} ${esc(atTime(fogMax.t))}` : 'אין סימנים';
   el.innerHTML = `
     ${staleNote(W24.stale)}
     <section class="lead">
@@ -482,9 +485,9 @@ function renderSummary(D) {
     </section>
     <div class="sec-head charts-head">${winControl()}${helpBtn('charts')}</div>
     ${block('טמפרטורה', '', tempChartCfg(Wn.rows, false))}
-    ${ens ? block('סיכוי לגשם', '', rainProbCfg(Wn.rows)) : ''}
-    ${block('כמות גשם', 'מ״מ לשעה', precipChartCfg(Wn.rows))}
-    ${fogInWin ? block('ערפל', 'מעל 30 אפשרי, מעל 60 סביר', fogCfg(Wn.rows)) : ''}
+    ${rainInWin ? `${ens ? block('סיכוי לגשם', '', rainProbCfg(Wn.rows)) : ''}${block('כמות גשם', 'מ״מ לשעה', precipChartCfg(Wn.rows))}`
+      : `<p class="quiet-line">לא צפוי גשם ב${esc(winName(S.win))} הקרובים</p>`}
+    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows)) : `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>`}
     ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
       <thead><tr><th>שעה</th><th>טמפ׳</th><th>גשם</th><th>ערפל</th></tr></thead>
       <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(fogOf(r))}</td></tr>`).join('')}</tbody>
@@ -497,6 +500,7 @@ function emptyState() {
     : `<div class="empty"><p>הדבק קואורדינטות למעלה, או לחץ "המיקום שלי"</p><p class="muted">אפשר להדביק גם קישור מ-Google Maps</p><p>${helpBtn('start')}</p></div>`;
 }
 
+function winName(h) { return h === 24 ? '24 השעות' : h === 48 ? 'יומיים' : h === 72 ? '3 הימים' : 'שבוע'; }
 function winControl() {
   const opts = [24, 48, 72, 168].filter(h => h <= S.forecastDays * 24);
   if (S.win > S.forecastDays * 24) S.win = opts[opts.length - 1];
@@ -537,18 +541,30 @@ function renderModels(D) {
     ${block('רוח', 'קמ״ש, ממוצע המודלים', windCfg(Wn.rows))}
     ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
     ${fold('fog', 'ערפל', `
-      <div class="sec-head"><p class="muted small">${fogPeak && fogPeak.fog >= 15
-        ? `השיא: ${bdi(pct(fogPeak.fog))} ב-${esc(timeLabel(fogPeak.t))}${fogPeak.fogSignals.length ? '. סימנים: ' + fogPeak.fogSignals.map(k => FOG_SIGNALS[k]).join(', ') : ''}`
-        : 'אין סימני ערפל בטווח'}</p>${helpBtn('fog')}</div>
-      ${block('סיכוי לערפל', 'שילוב של המודלים (60%) והאנסמבל (40%)', fogCfg(Wn.rows))}
-      <p class="muted small">לפי מודל: כהה יותר = סיכוי גבוה יותר, אפור = אין נתון${todayKey() >= ICON_VIS_CUTOFF ? '. ראות של ICON לא בשימוש' : ''}</p>
-      ${stripChart(Wn.rows, fogDefs, 'סיכוי לערפל לפי מודל')}
+      <div class="sec-head"><span></span>${helpBtn('fog')}</div>
+      ${block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows))}
+      ${fogPeak && fogPeak.fog >= 15 ? fogBreakdown(fogPeak, fogDefs) : '<p class="quiet-line">אין סימני ערפל בטווח</p>'}
       ${block('פער טמפרטורה מנקודת הטל', 'ממוצע המודלים. מתחת לקו האוויר קרוב לרוויה', spreadCfg(Wn.rows))}`)}
     ${fold('table', 'טבלה לפי מודל', `<div class="table-wrap"><table>
       <thead><tr><th>מודל</th><th>עכשיו</th><th>עד</th><th>גובה</th></tr></thead>
       <tbody>${[...S.fc.entries()].map(([id, m]) => { prep(m); const j = at(m, Wn.rows[0]?.t); const last = lastValid(m.times, m.v.temperature_2m); return `<tr><td>${esc(m.label)}</td><td>${bdi(n1(j == null ? null : m.v.temperature_2m?.[j]) + '°', true)}</td><td>${last ? esc(timeLabel(last)) : '–'}</td><td>${m.meta?.elevation != null ? bdi(n0(m.meta.elevation)) + ' מ׳' : '–'}</td></tr>`; }).join('')}
       ${models.map(([key, m]) => `<tr><td><span class="sw sw-line ${clsOf(key)}"></span> ${esc(m.label)}</td><td>${bdi(m.members.size)} ריצות</td><td>${m.step > 1 ? bdi(m.step) + ' ש׳' : '–'}</td><td>–</td></tr>`).join('')}</tbody>
     </table></div>`)}`;
+}
+
+// How the fog number at its peak hour is built: models average + ensemble share, each model, and the signals.
+function fogBreakdown(r, defs) {
+  const row = (name, v, strong) => `<li class="fb-row${strong ? ' fb-strong' : ''}"><span class="fb-name">${esc(name)}</span><meter min="0" max="100" low="30" high="60" optimum="0" value="${Math.round(v ?? 0)}"></meter><bdi dir="ltr" class="fb-val">${v == null ? '–' : pct(v)}</bdi></li>`;
+  const models = defs.filter(d => d.name !== 'אנסמבל').map(d => ({ name: d.name, v: d.get(r) })).filter(x => x.v != null).sort((a, b) => b.v - a.v);
+  return `<div class="fog-break">
+    <p class="fb-title">השיא: <b>${bdi(pct(r.fog), true)}</b> ${esc(atTime(r.t))}</p>
+    <ul class="fb-list">
+      ${row('מודלים · 60%', r.fogDet, true)}
+      ${r.fogEns != null ? row('אנסמבל · 40%', r.fogEns, true) : ''}
+    </ul>
+    ${r.fogSignals.length ? `<p class="fb-sub">מה מוביל לזה</p><ul class="chips">${r.fogSignals.map(k => `<li>${esc(FOG_SIGNALS[k])}</li>`).join('')}</ul>` : ''}
+    <details class="fb-more"><summary>לפי מודל</summary><ul class="fb-list">${models.map(m => row(m.name, m.v)).join('')}</ul></details>
+  </div>`;
 }
 
 // Collapsible section that remembers whether it was open across re-renders.

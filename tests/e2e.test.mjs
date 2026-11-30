@@ -78,7 +78,8 @@ test('one field: paste a location and the forecast loads', async () => {
   assert.match(sum, /הסכמה/);
   assert.match(sum, /גשם ב-24 השעות הקרובות/);
   assert.match(sum, /ערפל ב-24 השעות הקרובות\s*(אפשרי|סביר)/, 'mock has fog every morning');
-  assert.ok(await p.locator('#tab-summary svg.cf-svg').count() >= 3, 'summary charts drawn');
+  assert.ok(await p.locator('#tab-summary svg.cf-svg').count() >= 2, 'summary charts drawn');
+  assert.match(sum, /לא צפוי גשם|סיכוי לגשם/, 'rain shown as a line when dry, as charts when wet');
   await shot(p, 'summary');
 
   // technical details live in settings, folded
