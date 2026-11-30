@@ -3,7 +3,7 @@
 // dropped because it now asks for an API key), distance rings around the point,
 // animation, and an estimate of where the rain is moving.
 // What leaves the browser: tile coordinates of the area on screen (map and radar services), never the point itself.
-import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202611300753';
+import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202611300756';
 
 const MAPS_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const DEFAULT_Z = 7;
@@ -98,8 +98,8 @@ function drawOverlay() {
   const g = L.layerGroup(), ll = [R.loc.lat, R.loc.lon];
   for (const km of [25, 50, 100, 200]) {
     L.circle(ll, { radius: km * 1000, className: 'rv-ring', weight: 1, dashArray: '3 4', fill: false, interactive: false }).addTo(g);
-    L.marker(destination(R.loc.lat, R.loc.lon, 135, km), { interactive: false, keyboard: false,
-      icon: L.divIcon({ className: 'rv-ring-label', html: km + ' ק״מ', iconSize: null }) }).addTo(g);
+    L.marker(destination(R.loc.lat, R.loc.lon, 225, km), { interactive: false, keyboard: false,
+      icon: L.divIcon({ className: 'rv-ring-label', html: `<span>${km} ק״מ</span>`, iconSize: [0, 0] }) }).addTo(g);
   }
   let head = null;
   if (R.motion && R.motion.kmh >= 5) {

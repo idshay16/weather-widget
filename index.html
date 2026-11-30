@@ -9,7 +9,7 @@
 <meta name="color-scheme" content="light dark">
 <title>תחזית לנקודה</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="css/app.css?v=202611300753">
+<link rel="stylesheet" href="css/app.css?v=202611300756">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3' fill='%232c5d8a'/%3E%3Ccircle cx='8' cy='8' r='6.5' fill='none' stroke='%232c5d8a' stroke-width='1.2'/%3E%3C/svg%3E">
 </head>
 <body>
@@ -24,14 +24,14 @@
       <input id="loc-input" name="loc" type="text" dir="ltr" placeholder="קואורדינטות או קישור Google Maps" spellcheck="false">
       <button type="submit" class="btn primary">הצג</button>
     </form>
-    <div class="loc-row">
-      <button type="button" id="geo" class="btn quiet">המיקום שלי</button>
-      <select id="saved" aria-label="מיקומים שמורים" hidden></select>
-    </div>
     <div class="status-row">
       <p id="status" class="status" role="status"></p>
-      <button type="button" id="refresh" class="link-btn" hidden>רענן</button>
+      <div class="status-actions">
+        <button type="button" id="refresh" class="link-btn" hidden>רענן</button>
+        <button type="button" id="geo" class="link-btn">המיקום שלי</button>
+      </div>
     </div>
+    <select id="saved" class="saved" aria-label="מיקומים שמורים" hidden></select>
   </div>
 </header>
 <nav class="tabs" role="tablist" aria-label="לשוניות">
@@ -51,8 +51,9 @@
   <section id="tab-settings" role="tabpanel" aria-labelledby="tab-settings-btn" hidden>
     <div class="sec-head"><h2>הגדרות</h2><button type="button" class="help-btn" data-help="settings" aria-label="עזרה: הגדרות">?</button></div>
 
-    <div class="card">
-      <h3>שמירת מיקום</h3>
+    <div class="settings-list">
+    <details class="fold">
+      <summary>שמירת מיקום</summary>
       <div class="key-row">
         <label class="sr" for="loc-label">שם למיקום</label>
         <input id="loc-label" type="text" placeholder="שם, למשל: הבית" maxlength="40">
@@ -63,9 +64,9 @@
         <button type="button" id="forget-loc" class="btn quiet" hidden>מחק מיקומים שמורים</button>
         <button type="button" id="share-loc" class="btn quiet">העתק קישור עם המיקום</button>
       </div>
-    </div>
+    </details>
 
-    <details class="card fold">
+    <details class="fold">
       <summary>דיוק המיקום</summary>
       <div class="grid-form">
         <label>גובה בפועל (מ׳)<input id="elev" type="number" dir="ltr" placeholder="אוטומטי"></label>
@@ -76,7 +77,7 @@
       <label class="check"><input type="checkbox" id="nodown"> בלי תיקון טמפרטורה לפי גובה</label>
     </details>
 
-    <details class="card fold">
+    <details class="fold">
       <summary>מודלים</summary>
       <h3>מודלים רגילים</h3>
       <div id="fc-models" class="checks"></div>
@@ -85,7 +86,7 @@
       <p id="cost" class="muted small"></p>
     </details>
 
-    <details class="card fold">
+    <details class="fold">
       <summary>מפתח Open-Meteo</summary>
       <form id="keys-form" autocomplete="off">
         <label for="key-om">נדרש רק לשימוש מסחרי</label>
@@ -100,7 +101,7 @@
       </form>
     </details>
 
-    <details class="card fold">
+    <details class="fold">
       <summary>ייצוא נתונים</summary>
       <div class="row-actions">
         <button type="button" id="export-csv" class="btn quiet">CSV</button>
@@ -108,7 +109,7 @@
       </div>
     </details>
 
-    <details class="card fold">
+    <details class="fold">
       <summary>פרטים טכניים</summary>
       <h3>משיכה אחרונה</h3>
       <div id="fetch-log"><p class="muted">עוד לא בוצעה משיכה</p></div>
@@ -116,6 +117,7 @@
       <button type="button" id="diag" class="btn quiet">הרץ בדיקה</button>
       <div id="diag-out"></div>
     </details>
+    </div>
   </section>
 </main>
 
@@ -131,6 +133,6 @@
 </dialog>
 
 <script src="vendor/leaflet/leaflet.js"></script>
-<script type="module" src="js/app.js?v=202611300753"></script>
+<script type="module" src="js/app.js?v=202611300756"></script>
 </body>
 </html>

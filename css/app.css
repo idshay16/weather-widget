@@ -321,3 +321,23 @@ details.fold-sec > summary h2 { margin: 12px 0; }
 .foot .version { margin-top: 8px; font-size: 12px; color: var(--muted); }
 .feels { margin: -2px 0 8px; font-size: 15px; color: var(--text-2); }
 .feels b { font-weight: 500; color: var(--text); }
+
+/* ---------- polish pass 2 ---------- */
+/* 3: status row carries refresh and my-location as quiet text actions */
+.status-row { justify-content: space-between; margin-top: 4px; }
+.status-actions { display: flex; gap: 4px; margin-inline-start: auto; flex: none; }
+.saved { margin-top: 4px; }
+/* 4: settings as one list with hairlines, 52px rows */
+.settings-list { margin-top: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+.settings-list > details.fold { padding: 0 16px; border-top: 1px solid var(--line); }
+.settings-list > details.fold:first-child { border-top: 0; }
+.settings-list > details.fold > summary { min-height: 52px; font-size: 15px; font-weight: 400; }
+.settings-list > details.fold[open] { padding-bottom: 16px; }
+.settings-list > details.fold[open] > summary { margin-bottom: 4px; }
+/* 5: one vertical rhythm: 24 above a heading, 8 below */
+h2, .sec-head h2, .viz h2 { margin: 24px 0 8px; }
+.viz > p { margin: -4px 0 8px; }
+.lead, .charts-head, details.tbl, .quiet-line, #tab-radar .rv-summary { margin-top: 24px; }
+.lead { margin-top: 16px; }
+/* 6: ring labels sit outside the ring, to the left of their anchor */
+.rv-ring-label span { position: absolute; right: 4px; top: 2px; }

@@ -78,7 +78,8 @@ test('one field: paste a location and the forecast loads', async () => {
   const sum = await p.textContent('#tab-summary');
   assert.match(sum, /הסכמה/);
   assert.match(sum, /מרגיש כמו\s*\d+(\.\d)?°/, 'feels-like shown');
-  assert.match(sum, /גשם ב-24 השעות הקרובות/);
+  assert.match(sum, /גשם(\s*לא צפוי ב-24 השעות הקרובות| ב-24 השעות הקרובות)/, 'one rain row when dry, two when wet');
+  assert.ok(!/משקל שווה|משוקלל לפי דיוק/.test(sum), 'no technical weighting line in the summary');
   assert.match(sum, /ערפל ב-24 השעות הקרובות\s*(אפשרי|סביר)/, 'mock has fog every morning');
   assert.ok(await p.locator('#tab-summary svg.cf-svg').count() >= 2, 'summary charts drawn');
   assert.match(sum, /לא צפוי גשם|סיכוי לגשם/, 'rain shown as a line when dry, as charts when wet');
@@ -111,7 +112,7 @@ test('one field: paste a location and the forecast loads', async () => {
   assert.match(ver, /התקיים ב-\d+%/, 'range coverage reported');
   assert.match(ver, /NCEP GFS/);
   assert.ok(!/GFS Global|ICON Global|IFS 0\.25/.test(await p.textContent('#fc-models')), 'duplicate models removed from settings');
-  assert.match(await p.textContent('#tab-summary'), /משוקלל לפי דיוק|במשקל שווה/);
+  assert.match(ver, /שקלול/, 'weighting explained in the accuracy check, not the summary');
   await p.click('#verify-run');
   assert.ok(await p.isVisible('#verify-run'), 'verify section stays open after re-render');
   await shot(p, 'models');

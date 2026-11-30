@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202611300753';
-import { parseLocation } from './location.js?v=202611300753';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202611300753';
-import { showRadar, resetRadar } from './radar.js?v=202611300753';
-import { helpBtn, initHelp } from './help.js?v=202611300753';
+import * as L from './logic.js?v=202611300756';
+import { parseLocation } from './location.js?v=202611300756';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202611300756';
+import { showRadar, resetRadar } from './radar.js?v=202611300756';
+import { helpBtn, initHelp } from './help.js?v=202611300756';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300753';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300753';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300756';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300756';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -471,7 +471,13 @@ function renderSummary(D) {
   const fogInWin = Wn.rows.some(r => (fogOf(r) ?? 0) >= 30);
   const rainInWin = Wn.rows.some(r => (r.rain[0] ?? 0) >= 5 || (r.pq?.p90 ?? 0) >= 0.1 || (r.precDet ?? 0) >= 0.1);
   const lo = now?.range?.lo ?? null, hi = now?.range?.hi ?? null;
-  const how = autoOn() && S.verify.blend?.[1]?.enough ? (S.verify.blend[1].useSkill ? 'משוקלל לפי דיוק המודלים בחודש האחרון' : 'כל המודלים במשקל שווה (שקלול לפי דיוק לא שיפר כאן)') : 'כל המודלים במשקל שווה';
+  const p3 = winProb(3), p24 = winProb(24);
+  const dry24 = (p24 ?? 0) < 5 && !(tot && tot.p90 >= 0.1);
+  const rainRows = dry24
+    ? `<div><dt>גשם</dt><dd>לא צפוי ב-24 השעות הקרובות</dd></div>`
+    : `<div><dt>גשם ב-3 השעות הקרובות</dt><dd><b>${bdi(pct(p3), true)}</b></dd></div>
+       <div><dt>גשם ב-24 השעות הקרובות</dt><dd><b>${bdi(pct(p24), true)}</b>${tot && tot.n && tot.p90 >= 0.1 ? ` <span class="muted">· בערך ${bdi(n1(tot.p50))} מ״מ (${bdi(n1(tot.p10) + '–' + n1(tot.p90))})</span>` : ''}</dd></div>`;
+  const fog24 = fogMax.v >= 30;
   const fogLine = fogMax.v >= 30 ? `<b>${fogMax.v >= 60 ? 'סביר' : 'אפשרי'}</b> · ${bdi(pct(fogMax.v), true)} ${esc(atTime(fogMax.t))}` : 'אין סימנים';
   el.innerHTML = `
     ${staleNote(W24.stale)}
@@ -481,19 +487,17 @@ function renderSummary(D) {
         <div class="big">${now?.c ? bdi(n1(now.c.value) + '°', true) : '–'}</div>
         ${now?.feels != null ? `<div class="feels">מרגיש כמו <b>${bdi(n1(now.feels) + '°', true)}</b></div>` : ''}
         <div class="sub">${now?.c ? 'בין ' + bdi(n1(lo) + '° ל-' + n1(hi) + '°') : ''} ${now?.c ? agreeTag(now.c.agreement) : ''}</div>
-        <div class="muted small">${now?.c ? how : ''}</div>
       </div>
       <dl class="facts">
-        <div><dt>גשם ב-3 השעות הקרובות</dt><dd><b>${bdi(pct(winProb(3)), true)}</b></dd></div>
-        <div><dt>גשם ב-24 השעות הקרובות</dt><dd><b>${bdi(pct(winProb(24)), true)}</b>${tot && tot.n && tot.p90 >= 0.1 ? ` <span class="muted">· בערך ${bdi(n1(tot.p50))} מ״מ (${bdi(n1(tot.p10) + '–' + n1(tot.p90))})</span>` : ''}</dd></div>
-        <div><dt>ערפל ב-24 השעות הקרובות</dt><dd>${fogLine}</dd></div>
+        ${rainRows}
+        <div><dt>${fog24 ? 'ערפל ב-24 השעות הקרובות' : 'ערפל'}</dt><dd>${fog24 ? fogLine : 'אין סימנים ב-24 השעות הקרובות'}</dd></div>
       </dl>
     </section>
     <div class="sec-head charts-head">${winControl()}${helpBtn('charts')}</div>
     ${block('טמפרטורה', '', tempChartCfg(Wn.rows, false))}
     ${rainInWin ? `${ens ? block('סיכוי לגשם', '', rainProbCfg(Wn.rows)) : ''}${block('כמות גשם', 'מ״מ לשעה', precipChartCfg(Wn.rows))}`
-      : `<p class="quiet-line">לא צפוי גשם ב${esc(winName(S.win))} הקרובים</p>`}
-    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows)) : `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>`}
+      : S.win > 24 ? `<p class="quiet-line">לא צפוי גשם ב${esc(winName(S.win))} הקרובים</p>` : ''}
+    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows)) : S.win > 24 ? `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>` : ''}
     ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
       <thead><tr><th>שעה</th><th>טמפ׳</th><th>גשם</th><th>ערפל</th></tr></thead>
       <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(fogOf(r))}</td></tr>`).join('')}</tbody>
