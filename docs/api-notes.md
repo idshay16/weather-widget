@@ -23,9 +23,9 @@ Open-Meteo also exposes `x-ratelimit-*` and `retry-after` headers to the browser
 
 **IMS cannot be called from a browser.** Without a token it answers `401 {"Message":"Authorization
 has been denied for this request."}`, and no response carries `Access-Control-Allow-Origin`, so the
-browser blocks it either way. Station verification needs a stateless proxy (e.g. a Cloudflare Worker)
-that forwards the request and the client-sent token. Not built; it needs the owner's Cloudflare account.
-Until then verification uses ERA5, a weak reference that is unsuitable for fog or visibility.
+browser blocks it either way. Station verification would need a stateless proxy (e.g. a Cloudflare Worker). **Decision (2026-11-30): no proxy.**
+The IMS code paths stay behind `IMS_ENABLED = false` in `js/config.js`, and the token field is hidden.
+Verification uses ERA5, a weak reference (a ~30 km grid, not a point measurement) that is unsuitable for fog or visibility.
 
 **Dropped connections.** About one in three heavy previous-runs requests (`past_days=30`) was cut off
 after ~12 s with no response. A browser reports this as a CORS error. `request()` retries network

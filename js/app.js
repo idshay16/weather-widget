@@ -2,7 +2,7 @@ import * as L from './logic.js';
 import { parseLocation } from './location.js';
 import { chart, drawCharts, resetCharts } from './charts.js';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS } from './config.js';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js';
 import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -515,7 +515,7 @@ async function runVerification() {
   const end = new Date(), start = new Date(Date.now() - VERIFY_DAYS * 864e5);
 
   // observations: IMS when a token exists, else ERA5 (weak reference)
-  if (keys.ims) {
+  if (IMS_ENABLED && keys.ims) {
     const r = await request('https://' + HOSTS.ims + '/v1/envista/stations', { headers: imsHeaders() });
     vlog.push({ host: HOSTS.ims, model: 'רשימת תחנות', status: r.status, ms: r.ms, ok: r.ok, note: r.error });
     if (r.ok) {
@@ -573,9 +573,10 @@ function renderVerify() {
   const el = $('#tab-verify');
   const V = S.verify;
   const nf = S.fc.size;
-  const cost = nf + (keys.ims ? 4 : 1);
+  const ims = IMS_ENABLED && keys.ims;
+  const cost = nf + (ims ? 4 : 1);
   let html = `
-    <p class="muted">משווה את מה שכל מודל חזה יום עד שלושה מראש (Previous Runs) מול ${keys.ims ? 'מדידות IMS מהתחנות הקרובות' : 'ERA5, כי אין טוקן IMS. זה ייחוס חלש'}, על ${bdi(VERIFY_DAYS)} הימים האחרונים</p>
+    <p class="muted">משווה את מה שכל מודל חזה יום עד שלושה מראש (Previous Runs) מול ${ims ? 'מדידות IMS מהתחנות הקרובות' : 'ERA5 (ניתוח מחדש של ECMWF). זה ייחוס חלש: רשת של כ-30 ק״מ, לא מדידה בנקודה, ולא מתאים לערפל'}, על ${bdi(VERIFY_DAYS)} הימים האחרונים</p>
     <button type="button" id="verify-run" class="btn" ${S.fc.size ? '' : 'disabled'}>${V ? 'חשב אימות מחדש' : 'חשב אימות'}</button>
     <span class="muted small">עלות: ${bdi(cost)} קריאות${S.fc.size ? '' : ' · משוך תחזית קודם'}</span>`;
   if (V) {
@@ -731,6 +732,7 @@ function init() {
   if (saved) { S.saved = saved; $('#remember-loc').checked = true; }
   renderSaved();
   loadKeys();
+  $('#ims-box').hidden = !IMS_ENABLED;
 
   // settings: model checkboxes
   $('#fc-models').innerHTML = FORECAST_MODELS.map(m => `<label class="check"><input type="checkbox" data-fc="${m.id}" ${S.fcSel.has(m.id) ? 'checked' : ''}> ${esc(m.label)}</label>`).join('');

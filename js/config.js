@@ -52,5 +52,9 @@ export const HOSTS = {
   ims: 'api.ims.gov.il',
 };
 
+// IMS sends no CORS headers (verified 2026-11-30), so a browser cannot read it without a proxy.
+// The owner decided against a proxy; the IMS code paths stay for a future proxy and are off.
+export const IMS_ENABLED = false;
+
 export const RAIN_THRESHOLDS = [0.1, 1, 5];
 export const VERIFY_DAYS = 30;

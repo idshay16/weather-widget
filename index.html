@@ -84,6 +84,7 @@
           <button type="button" class="btn quiet" data-test="om">בדוק מפתח</button>
         </div>
         <p id="test-om" class="msg" role="status"></p>
+        <div id="ims-box" hidden>
         <label for="key-ims">טוקן IMS <span class="muted small">נדרש למדידות תחנה</span></label>
         <div class="key-row">
           <input id="key-ims" type="password" dir="ltr" spellcheck="false">
@@ -91,10 +92,11 @@
           <button type="button" class="btn quiet" data-test="ims">בדוק מפתח</button>
         </div>
         <p id="test-ims" class="msg" role="status"></p>
+        </div>
         <label class="check"><input type="checkbox" id="remember-keys"> זכור במכשיר הזה</label>
         <button type="button" id="forget-keys" class="btn quiet">שכח מפתחות</button>
       </form>
-      <p class="muted small">ברירת המחדל: המפתחות נשמרים רק בזיכרון הדף ונעלמים ברענון. טוקן IMS מבקשים דרך השירות המטאורולוגי (api.ims.gov.il), והאישור לא תמיד מיידי</p>
+      <p class="muted small">ברירת המחדל: המפתחות נשמרים רק בזיכרון הדף ונעלמים ברענון</p>
     </div>
 
     <div class="card">
@@ -135,7 +137,7 @@
 </main>
 
 <footer class="wrap foot">
-  <p>נתוני מזג אוויר: <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo.com</a>, ברישיון <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer">CC BY 4.0</a>. מדידות: השירות המטאורולוגי הישראלי, בכפוף לתנאי השימוש שלו</p>
+  <p>נתוני מזג אוויר: <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo.com</a>, ברישיון <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer">CC BY 4.0</a>. ייחוס לאימות: ERA5 מ-Copernicus דרך Open-Meteo</p>
   <p>הקואורדינטות והמפתחות לא נשלחים לשום מקום חוץ מה-API עצמו</p>
 </footer>
 <script type="module" src="js/app.js"></script>

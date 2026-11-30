@@ -60,13 +60,14 @@ test('load, location, keys, refresh, fog, verification', async () => {
   assert.match(await p.textContent('#loc-msg'), /32\.0853/);
   assert.ok(!p.url().includes('32.08'), 'coordinates must not enter the page URL');
 
-  // keys (memory only by default)
+  // keys (memory only by default); the IMS field is hidden while IMS_ENABLED is false
   await p.click('#tab-settings-btn');
-  await p.fill('#key-ims', 'FAKE-TOKEN-123');
-  await p.dispatchEvent('#key-ims', 'change');
-  await p.click('[data-test="ims"]');
-  await p.waitForFunction(() => /תקין/.test(document.querySelector('#test-ims').textContent));
+  assert.equal(await p.isVisible('#key-ims'), false);
+  await p.fill('#key-om', 'FAKE-KEY-123');
+  await p.dispatchEvent('#key-om', 'change');
   assert.equal(await p.evaluate(() => localStorage.getItem('keys')), null);
+  await p.fill('#key-om', '');
+  await p.dispatchEvent('#key-om', 'change');
 
   await p.click('#refresh');
   await p.waitForFunction(() => !document.querySelector('#done-msg').hidden, null, { timeout: 30000 });
@@ -76,7 +77,7 @@ test('load, location, keys, refresh, fog, verification', async () => {
   assert.match(log, /מזהה לא תקין, מנסה את הבא/, 'ensemble ID fallback logged');
   assert.match(log, /אין כיסוי לנקודה/, 'no-coverage model logged');
   assert.match(log, /cloud_cover_mid/, 'dropped variable shown, not hidden');
-  assert.ok(!log.includes('FAKE-TOKEN'), 'no key in log');
+  assert.ok(!log.includes('FAKE-KEY'), 'no key in log');
   await shot(p, 'settings');
 
   await p.click('#tab-summary-btn');
@@ -99,15 +100,13 @@ test('load, location, keys, refresh, fog, verification', async () => {
 
   await p.click('[aria-controls="tab-verify"]');
   await p.click('#verify-run');
-  await p.waitForFunction(() => /ייחוס: IMS/.test(document.querySelector('#tab-verify').textContent), null, { timeout: 60000 });
+  await p.waitForFunction(() => /ייחוס: ERA5/.test(document.querySelector('#tab-verify').textContent), null, { timeout: 60000 });
   const ver = await p.textContent('#tab-verify');
-  assert.match(ver, /TEL AVIV COAST/);
+  assert.ok(!calls.some(u => u.includes('api.ims.gov.il')), 'IMS is not called');
   assert.match(ver, /MAE יום 1/);
   await p.check('#use-weights');
   await shot(p, 'verify');
 
-  // the IMS header was sent as documented
-  assert.ok(calls.some(u => u.includes('api.ims.gov.il')));
   // no horizontal page scroll at phone width
   const sw = await p.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(sw <= 390, 'page scroll width ' + sw);
