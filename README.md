@@ -34,4 +34,4 @@ npm run test:e2e    # בדיקת דפדפן בגודל טלפון מול mock (P
 
 ## שיוך
 
-נתוני מזג אוויר: [Open-Meteo.com](https://open-meteo.com/), ברישיון [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). ייחוס לאימות: ERA5 מ-Copernicus, דרך Open-Meteo. מכ״ם: [RainViewer](https://www.rainviewer.com/), שכבה חינמית לשימוש לא מסחרי. מפה: [Leaflet](https://leafletjs.com/) (BSD-2), אריחים © [OpenStreetMap](https://www.openstreetmap.org/copyright) ו-[CARTO](https://carto.com/attributions).
+נתוני מזג אוויר: [Open-Meteo.com](https://open-meteo.com/), ברישיון [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). ייחוס לאימות: ERA5 מ-Copernicus, דרך Open-Meteo. מכ״ם: [RainViewer](https://www.rainviewer.com/), שכבה חינמית לשימוש לא מסחרי. מפה: [Leaflet](https://leafletjs.com/) (BSD-2), אריחים © [OpenStreetMap](https://www.openstreetmap.org/copyright).

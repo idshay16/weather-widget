@@ -1,8 +1,9 @@
 // Radar tab: RainViewer past radar (free tier: 13 frames over 2 h, radar zoom ≤ 7, no nowcast) on a Leaflet map
-// with an external basemap (CARTO, falling back to OpenStreetMap if CARTO tiles fail), distance rings around the point,
+// with a keyless basemap (OpenStreetMap, falling back to the OSM Humanitarian style if its tiles fail; CARTO was
+// dropped because it now asks for an API key), distance rings around the point,
 // animation, and an estimate of where the rain is moving.
 // What leaves the browser: tile coordinates of the area on screen (map and radar services), never the point itself.
-import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202611300746';
+import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202611300749';
 
 const MAPS_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const DEFAULT_Z = 7;
@@ -18,23 +19,26 @@ const Lf = () => window.L; // vendor/leaflet/leaflet.js (1.9.4, BSD-2-Clause)
 
 // ---------- basemap with fallback ----------
 function dark() { return getComputedStyle(document.documentElement).getPropertyValue('--bg').trim().toLowerCase() === '#141414'; }
+// Both need no key. Drawn greyscale (inverted in dark mode) so the radar colours carry the meaning.
+// The OSM tile policy asks browsers to send a Referer, so these tiles send the page origin.
 const BASES = {
-  carto: () => Lf().tileLayer(`https://{s}.basemaps.cartocdn.com/${dark() ? 'dark_all' : 'light_all'}/{z}/{x}/{y}{r}.png`, {
-    subdomains: 'abcd', maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin',
-    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
-  }),
   osm: () => Lf().tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-    maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', className: 'rv-osm',
+    maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', className: dark() ? 'rv-base rv-base-dark' : 'rv-base',
     attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   }),
+  hot: () => Lf().tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', {
+    subdomains: 'abc', maxZoom: 19, referrerPolicy: 'strict-origin-when-cross-origin', className: dark() ? 'rv-base rv-base-dark' : 'rv-base',
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://www.hotosm.org/">HOT</a>',
+  }),
 };
+const NEXT_BASE = { osm: 'hot' };
 function setBase(kind) {
   if (R.base) R.map.removeLayer(R.base);
   R.baseKind = kind;
   R.base = BASES[kind]();
   let ok = 0, bad = 0;
   R.base.on('tileload', () => { ok++; });
-  R.base.on('tileerror', () => { bad++; if (kind === 'carto' && !ok && bad >= 4) setBase('osm'); }); // CARTO blocked: use OSM
+  R.base.on('tileerror', () => { bad++; if (NEXT_BASE[kind] && !ok && bad >= 4) setBase(NEXT_BASE[kind]); }); // blocked: next keyless style
   R.base.addTo(R.map);
 }
 
@@ -227,7 +231,7 @@ export function showRadar(panel, loc, helpBtn = '') {
     box.style.height = Math.round(Math.min(Math.max(box.clientWidth * 1.15, 320), window.innerHeight * 0.65)) + 'px';
     R.map = Lf().map(box, { zoomSnap: 0.5, minZoom: 3, maxZoom: 12, worldCopyJump: true }).setView([loc.lat, loc.lon], DEFAULT_Z);
     R.map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
-    setBase('carto');
+    setBase('osm');
     panel.querySelector('.rv-play').addEventListener('click', () => (R.timer ? stop() : play()));
     panel.querySelector('.rv-slider').addEventListener('input', e => { stop(); showFrame(+e.target.value); });
     panel.querySelector('.rv-reload').addEventListener('click', () => { stop(); R.an.clear(); loadAll(true); });

@@ -27,7 +27,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function page({ blockCarto = false } = {}) {
+async function page({ blockOsm = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'he-IL', isMobile: true, hasTouch: true });
   const calls = [];
   await ctx.route(/open-meteo\.com/, async route => {
@@ -41,9 +41,9 @@ async function page({ blockCarto = false } = {}) {
     const r = rainviewer(route.request().url(), { lat: NEUTRAL.lat, lon: NEUTRAL.lon, kmh: 40 });
     await route.fulfill({ status: r.status, contentType: r.type, headers: { 'Access-Control-Allow-Origin': '*' }, body: r.body });
   });
-  await ctx.route(/basemaps\.cartocdn\.com|tile\.openstreetmap\.org/, async route => {
+  await ctx.route(/tile\.openstreetmap\.(org|fr)|basemaps\.cartocdn\.com/, async route => {
     calls.push(route.request().url());
-    if (blockCarto && /cartocdn/.test(route.request().url())) return route.abort();
+    if (blockOsm && /tile\.openstreetmap\.org/.test(route.request().url())) return route.abort();
     await route.fulfill({ status: 200, contentType: 'image/png', body: osmTile() });
   });
   await ctx.route(/api\.ims\.gov\.il/, route => { calls.push(route.request().url()); return route.abort(); });
@@ -159,7 +159,8 @@ test('radar: Leaflet map with external basemap, moving rain detected', async () 
   const kmh = +txt.match(/בערך\s*(\d+)/)[1];
   assert.ok(kmh >= 30 && kmh <= 50, `speed ${kmh} (true 40)`);
   await p.waitForFunction(() => document.querySelectorAll('#tab-radar .leaflet-tile-loaded').length > 4, null, { timeout: 15000 });
-  assert.ok(calls.some(u => /basemaps\.cartocdn\.com/.test(u)), 'CARTO basemap requested');
+  assert.ok(calls.some(u => /tile\.openstreetmap\.org/.test(u)), 'OpenStreetMap basemap requested');
+  assert.ok(!calls.some(u => /cartocdn/.test(u)), 'no CARTO (needs a key)');
   assert.equal(await p.locator('#tab-radar .rv-arrow').count(), 1, 'motion arrow drawn');
   assert.match(await p.textContent('#tab-radar .leaflet-control-attribution'), /OpenStreetMap/);
   await shot(p, 'radar-map');
@@ -169,13 +170,13 @@ test('radar: Leaflet map with external basemap, moving rain detected', async () 
   await ctx.close();
 });
 
-test('radar: falls back to OpenStreetMap when CARTO is blocked', async () => {
-  const { p, ctx, errors, calls } = await page({ blockCarto: true });
+test('radar: falls back to the OSM Humanitarian style when OpenStreetMap is blocked', async () => {
+  const { p, ctx, errors, calls } = await page({ blockOsm: true });
   await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
   await p.click('#loc-form button[type="submit"]');
   await p.click('[aria-controls="tab-radar"]');
-  await p.waitForFunction(() => document.querySelectorAll('#tab-radar .rv-osm .leaflet-tile-loaded').length > 2, null, { timeout: 15000 });
-  assert.ok(calls.some(u => /tile\.openstreetmap\.org/.test(u)), 'OSM requested after CARTO failed');
+  await p.waitForFunction(() => [...document.querySelectorAll('#tab-radar .rv-base .leaflet-tile-loaded')].some(t => /openstreetmap\.fr/.test(t.src)), null, { timeout: 15000 });
+  assert.ok(calls.some(u => /tile\.openstreetmap\.fr\/hot/.test(u)), 'HOT requested after OSM failed');
   assert.deepEqual(errors, []);
   await ctx.close();
 });

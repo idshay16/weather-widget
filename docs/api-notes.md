@@ -131,10 +131,11 @@ There is no token, so only the 401 response is verified. Assumed structure:
 
 ## Basemap (not verified live)
 
-The radar map uses Leaflet 1.9.4 (vendored in `vendor/leaflet`, BSD-2-Clause) with CARTO `light_all` / `dark_all`
-tiles (`https://{a-d}.basemaps.cartocdn.com/...`, English and local names). If four CARTO tiles fail before any load,
-the map switches to OpenStreetMap standard tiles (drawn greyscale). Neither host was reachable from the build environment,
-so only mocked tiles were tested; a browser test covers the fallback.
+The radar map uses Leaflet 1.9.4 (vendored in `vendor/leaflet`, BSD-2-Clause) with keyless OpenStreetMap tiles
+(`tile.openstreetmap.org`, local names: Hebrew in Israel), drawn greyscale (inverted in dark mode). If four tiles fail
+before any loads, it switches to the OSM Humanitarian style (`{a-c}.tile.openstreetmap.fr/hot`). CARTO basemaps were
+dropped after the user reported they now ask for an API key. Tiles send the page origin as Referer (OSM tile policy).
+Neither host was reachable from the build environment, so only mocked tiles were tested; a browser test covers the fallback.
 
 ## Quota and duplicates (2026-11-30)
 
