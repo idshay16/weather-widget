@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202611300742';
-import { parseLocation } from './location.js?v=202611300742';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202611300742';
-import { showRadar, resetRadar } from './radar.js?v=202611300742';
-import { helpBtn, initHelp } from './help.js?v=202611300742';
+import * as L from './logic.js?v=202611300743';
+import { parseLocation } from './location.js?v=202611300743';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202611300743';
+import { showRadar, resetRadar } from './radar.js?v=202611300743';
+import { helpBtn, initHelp } from './help.js?v=202611300743';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300742';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300742';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202611300743';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202611300743';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -765,7 +765,15 @@ function initTabs() {
   });
 }
 
+// Version = the cache-busting stamp this module was loaded with (set by tools/bump-version.mjs), shown as date and time.
+function showVersion() {
+  const v = new URL(import.meta.url).searchParams.get('v') || '';
+  const m = v.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/);
+  $('#version').textContent = m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}` : (v || 'פיתוח');
+}
+
 function init() {
+  showVersion();
   initTabs();
   initHelp();
   const saved = store.get('savedLocations');
