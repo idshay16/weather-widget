@@ -69,7 +69,8 @@ export async function request(url, { headers = {}, timeout = 25000, useCache = t
       }
       let json = null;
       try { json = await res.json(); } catch { /* not JSON */ }
-      const out = { ok: res.ok && !(json && json.error), status: res.status, json, ms: performance.now() - t0,
+      const cost = parseFloat(res.headers.get('x-ratelimit-cost')); // Open-Meteo counts heavy requests as several calls
+      const out = { ok: res.ok && !(json && json.error), status: res.status, json, ms: performance.now() - t0, cost: Number.isFinite(cost) ? cost : null,
         error: res.ok ? (json && json.error ? redact(json.reason || 'error') : null) : redact((json && json.reason) || statusText(res.status)) };
       if (out.ok && useCache) cache.set(url, out);
       return out;
@@ -86,13 +87,14 @@ export function statusText(s) {
 
 // Fetch one model. Drops variables the API rejects and retries; reports an invalid model ID.
 export async function fetchModel(kind, path, model, vars, params, onAttempt) {
-  let v = [...vars];
+  let v = [...vars], spent = 0;
   const dropped = [];
   for (let i = 0; i < vars.length; i++) {
     const url = buildUrl(kind, path, { ...params, models: model, hourly: v });
     const r = await request(url);
     onAttempt?.(r);
-    if (r.ok) return { ...r, vars: v, dropped };
+    spent += r.fromCache ? 0 : r.cost || 0;
+    if (r.ok) return { ...r, cost: spent, vars: v, dropped };
     const reason = (r.json && r.json.reason) || '';
     const bad = reason.match(/invalid String value ([\w.-]+)(?: for key (\w+))?/i);
     if (r.status === 400 && bad) {

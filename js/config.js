@@ -3,31 +3,33 @@
 // eastern Mediterranean, so the coverage check skips them there; they may cover other regions.
 // The app still re-checks each ID: a rejected ID costs one call and is then skipped.
 
+// One entry per independent model. Left out because they duplicate another entry over most of the world
+// (checked 2026-11-30 at the neutral point): gfs_global (= gfs_seamless outside the US), icon_global
+// (icon_seamless already uses ICON-EU/D2 where they exist), ecmwf_ifs025 (same IFS run as ecmwf_ifs, coarser),
+// metno/knmi/dmi_seamless (= ECMWF outside Europe).
+// `family` groups a deterministic model with its ensemble, so one model never counts twice in the blend.
 export const FORECAST_MODELS = [
-  { id: 'ecmwf_ifs', label: 'ECMWF IFS HRES 9 km', prior: 1 },
-  { id: 'ecmwf_ifs025', label: 'ECMWF IFS 0.25°', prior: 1 },
-  { id: 'ecmwf_aifs025_single', label: 'ECMWF AIFS 0.25°', prior: 1 },
-  { id: 'icon_seamless', label: 'DWD ICON Seamless', prior: 1 },
-  { id: 'icon_global', label: 'DWD ICON Global', prior: 1 },
-  { id: 'gfs_seamless', label: 'NCEP GFS Seamless', prior: 1 },
-  { id: 'gfs_global', label: 'NCEP GFS Global', prior: 1 },
-  { id: 'ukmo_seamless', label: 'UK Met Office Seamless', prior: 1 },
-  { id: 'gem_seamless', label: 'GEM Seamless', prior: 1 },
-  { id: 'jma_seamless', label: 'JMA Seamless', prior: 1 },
-  { id: 'meteofrance_seamless', label: 'Météo-France Seamless', prior: 1 },
-  { id: 'cma_grapes_global', label: 'CMA GRAPES Global', prior: 1 },
-  { id: 'bom_access_global', label: 'BOM ACCESS Global', prior: 1 },
+  { id: 'ecmwf_ifs', label: 'ECMWF IFS 9 km', family: 'ifs' },
+  { id: 'ecmwf_aifs025_single', label: 'ECMWF AIFS (AI)', family: 'aifs' },
+  { id: 'icon_seamless', label: 'DWD ICON', family: 'icon' },
+  { id: 'gfs_seamless', label: 'NCEP GFS', family: 'gfs' },
+  { id: 'ukmo_seamless', label: 'UK Met Office', family: 'ukmo' },
+  { id: 'meteofrance_seamless', label: 'Météo-France', family: 'mf' },
+  { id: 'gem_seamless', label: 'GEM (קנדה)', family: 'gem' },
+  { id: 'jma_seamless', label: 'JMA (יפן)', family: 'jma' },
+  { id: 'cma_grapes_global', label: 'CMA (סין)', family: 'cma' },
+  { id: 'bom_access_global', label: 'BOM (אוסטרליה)', family: 'bom' },
 ];
 
 // Several accepted spellings per ensemble model (all verified as aliases); the first that works is kept.
 export const ENSEMBLE_MODELS = [
-  { key: 'icon_eps', label: 'DWD ICON EPS', ids: ['dwd_icon_seamless_eps', 'icon_seamless_eps', 'icon_seamless', 'icon_global'] },
-  { key: 'gfs_ens', label: 'GFS Ensemble 0.25°', ids: ['ncep_gefs025', 'gfs025', 'gfs_seamless'] },
-  { key: 'ifs_ens', label: 'ECMWF IFS 0.25° Ensemble', ids: ['ecmwf_ifs025_ensemble', 'ecmwf_ifs025'] },
-  { key: 'aifs_ens', label: 'ECMWF AIFS 0.25° Ensemble', ids: ['ecmwf_aifs025_ensemble', 'ecmwf_aifs025'] },
-  { key: 'gem_ens', label: 'GEM Global Ensemble', ids: ['gem_global_ensemble', 'gem_global'], optional: true },
-  { key: 'ukmo_ens', label: 'MOGREPS-G', ids: ['ukmo_global_ensemble_20km'], optional: true },
-  { key: 'access_ens', label: 'ACCESS-GE', ids: ['bom_access_global_ensemble'], optional: true },
+  { key: 'ifs_ens', label: 'ECMWF IFS ENS', family: 'ifs', ids: ['ecmwf_ifs025_ensemble', 'ecmwf_ifs025'] },
+  { key: 'aifs_ens', label: 'ECMWF AIFS ENS', family: 'aifs', ids: ['ecmwf_aifs025_ensemble', 'ecmwf_aifs025'] },
+  { key: 'icon_eps', label: 'DWD ICON EPS', family: 'icon', ids: ['dwd_icon_seamless_eps', 'icon_seamless_eps', 'icon_seamless', 'icon_global'] },
+  { key: 'gfs_ens', label: 'NCEP GEFS', family: 'gfs', ids: ['ncep_gefs025', 'gfs025', 'gfs_seamless'] },
+  { key: 'gem_ens', label: 'GEM ENS', family: 'gem', ids: ['gem_global_ensemble', 'gem_global'], optional: true },
+  { key: 'ukmo_ens', label: 'MOGREPS-G', family: 'ukmo', ids: ['ukmo_global_ensemble_20km'], optional: true },
+  { key: 'access_ens', label: 'ACCESS-GE', family: 'bom', ids: ['bom_access_global_ensemble'], optional: true },
 ];
 
 export const FORECAST_VARS = ['temperature_2m', 'relative_humidity_2m', 'dew_point_2m', 'precipitation', 'rain', 'snowfall',
@@ -35,8 +37,10 @@ export const FORECAST_VARS = ['temperature_2m', 'relative_humidity_2m', 'dew_poi
   'wind_direction_10m', 'wind_gusts_10m', 'pressure_msl', 'freezing_level_height', 'cape', 'shortwave_radiation', 'is_day',
   'precipitation_probability'];
 
+// Every ensemble member counts as extra variables in Open-Meteo's quota, so only what the app uses:
+// cloud_cover_low is null in every ensemble (checked 2026-11-30), gusts and total cloud are not used from ensembles.
 export const ENSEMBLE_VARS = ['temperature_2m', 'relative_humidity_2m', 'dew_point_2m', 'precipitation', 'weather_code',
-  'visibility', 'cloud_cover', 'cloud_cover_low', 'wind_speed_10m', 'wind_gusts_10m'];
+  'visibility', 'wind_speed_10m'];
 
 export const PREV_VARS = ['temperature_2m', 'precipitation'];
 export const PREV_LEADS = [1, 2, 3];

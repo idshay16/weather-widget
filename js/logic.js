@@ -360,7 +360,7 @@ export function rainStats(times, fc, obs, thr) {
     n++; brier += ((fy ? 1 : 0) - (oy ? 1 : 0)) ** 2;
     if (fy && oy) hits++; else if (!fy && oy) misses++; else if (fy && !oy) fa++;
   }
-  return n ? { n, pod: hits + misses ? hits / (hits + misses) : null, far: hits + fa ? fa / (hits + fa) : null, brier: brier / n } : { n: 0 };
+  return n ? { n, events: hits + misses, pod: hits + misses ? hits / (hits + misses) : null, far: hits + fa ? fa / (hits + fa) : null, brier: brier / n } : { n: 0, events: 0 };
 }
 
 // Weight per model ∝ 1/MSE, shrunk toward an equal prior: w = (n/(n+k))·w_data + (k/(n+k))·w_prior.
@@ -564,4 +564,83 @@ export function dropPersistent(grids, frac = 0.9) {
     for (let i = 0; i < grid.length; i++) { if (cnt[i] >= lim) grid[i] = 0; n += grid[i]; }
     return { ...g, grid, n };
   });
+}
+
+
+// ---------- blending ----------
+// Quantile of values carrying weights (weights need not sum to 1). Linear between weighted midpoints.
+export function weightedQuantile(vals, ws, q) {
+  const pts = [];
+  for (let i = 0; i < vals.length; i++) if (vals[i] != null && ws[i] > 0) pts.push([vals[i], ws[i]]);
+  if (!pts.length) return null;
+  pts.sort((a, b) => a[0] - b[0]);
+  const total = pts.reduce((s, p) => s + p[1], 0);
+  let acc = 0;
+  const mids = pts.map(([v, w]) => { const m = (acc + w / 2) / total; acc += w; return [m, v]; });
+  if (q <= mids[0][0]) return mids[0][1];
+  if (q >= mids[mids.length - 1][0]) return mids[mids.length - 1][1];
+  for (let i = 1; i < mids.length; i++) if (q <= mids[i][0]) {
+    const [m0, v0] = mids[i - 1], [m1, v1] = mids[i];
+    return v0 + (v1 - v0) * (q - m0) / (m1 - m0 || 1);
+  }
+  return mids[mids.length - 1][1];
+}
+
+// Weighted median across models at each hour. series: {id: values aligned to times}, weights: {id: w}.
+export function blendSeries(times, series, weights) {
+  const ids = Object.keys(series);
+  return times.map((_, i) => {
+    const v = ids.map(id => series[id][i]), w = ids.map(id => (weights ? weights[id] ?? 0 : 1));
+    return v.filter(x => x != null).length ? weightedMedian(v, w) : null;
+  });
+}
+
+function maeOn(idx, times, f, obs) {
+  let s = 0, n = 0;
+  for (const i of idx) { const o = obs.get(times[i]); if (f[i] != null && o != null) { s += Math.abs(f[i] - o); n++; } }
+  return n ? s / n : null;
+}
+
+// Split-sample check of the blend at one lead time: fit on the first part, test on the last part.
+// Skill weights are used only if they beat equal weights on the test part. The range offsets come from
+// the blend's own error quantiles (q10/q90), and their coverage is measured on the test part.
+export function evaluateBlend(times, series, obs, { trainFrac = 2 / 3, minN = 72 } = {}) {
+  const ids = Object.keys(series);
+  const idx = [];
+  for (let i = 0; i < times.length; i++) if (obs.get(times[i]) != null && ids.filter(id => series[id][i] != null).length >= 2) idx.push(i);
+  if (idx.length < minN || ids.length < 2) return { enough: false, n: idx.length };
+  const cut = Math.floor(idx.length * trainFrac), train = idx.slice(0, cut), test = idx.slice(cut);
+  const statsOn = part => Object.fromEntries(ids.map(id => {
+    const t = part.map(i => times[i]), f = part.map(i => series[id][i]);
+    return [id, errorStats(t, f, obs)];
+  }));
+  const toW = st => Object.fromEntries(Object.entries(modelWeights(st, { minN: Math.min(minN, 48) })).map(([id, x]) => [id, x.w]));
+  const wTrain = toW(statsOn(train));
+  const eq = blendSeries(times, series, null), sk = blendSeries(times, series, wTrain);
+  const maeEqual = maeOn(test, times, eq, obs), maeSkill = maeOn(test, times, sk, obs);
+  let best = null;
+  for (const id of ids) { const m = maeOn(test, times, series[id], obs); if (m != null && (!best || m < best.mae)) best = { id, mae: m }; }
+  const useSkill = maeSkill != null && maeEqual != null && maeSkill < maeEqual;
+  const chosenTrain = useSkill ? sk : eq;
+  const errs = train.map(i => chosenTrain[i] - obs.get(times[i])).filter(e => Number.isFinite(e)).sort((a, b) => a - b);
+  const lo = -quantile(errs, 0.9), hi = -quantile(errs, 0.1); // obs = blend - error
+  let inside = 0, cnt = 0;
+  for (const i of test) { const c = chosenTrain[i], o = obs.get(times[i]); if (c == null) continue; cnt++; if (o >= c + lo && o <= c + hi) inside++; }
+  // final values from all hours, for use going forward
+  const wAll = toW(statsOn(idx));
+  const chosenAll = useSkill ? blendSeries(times, series, wAll) : eq;
+  const errsAll = idx.map(i => chosenAll[i] - obs.get(times[i])).filter(e => Number.isFinite(e)).sort((a, b) => a - b);
+  return { enough: true, n: idx.length, maeEqual, maeSkill, best, useSkill, weights: useSkill ? wAll : null,
+    lo: -quantile(errsAll, 0.9), hi: -quantile(errsAll, 0.1), coverage: cnt ? inside / cnt : null, maeBlend: maeOn(test, times, useSkill ? sk : eq, obs) };
+}
+
+// Rain weights from Brier scores (lower is better), relative to the mean, shrunk toward 1.
+// Needs at least minEvents observed rain hours; otherwise every model weighs 1.
+export function rainWeights(stats, { minEvents = 5, k = 0.5 } = {}) {
+  const ids = Object.keys(stats).filter(id => stats[id] && stats[id].n);
+  const events = Math.max(0, ...ids.map(id => stats[id].events || 0));
+  if (events < minEvents || ids.length < 2) return { enough: false, events, w: Object.fromEntries(ids.map(id => [id, 1])) };
+  const inv = Object.fromEntries(ids.map(id => [id, 1 / (stats[id].brier + 0.005)]));
+  const m = ids.reduce((s, id) => s + inv[id], 0) / ids.length;
+  return { enough: true, events, w: Object.fromEntries(ids.map(id => [id, (1 - k) * inv[id] / m + k])) };
 }

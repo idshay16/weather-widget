@@ -24,11 +24,11 @@ const store = {
 
 const S = {
   loc: null, label: '', saved: [], tzOverride: '', elevation: '', noDownscale: false, cell: 'land',
-  forecastDays: 7, pastDays: 1,
+  forecastDays: 7, pastDays: 0,
   fcSel: new Set(FORECAST_MODELS.map(m => m.id)), enSel: new Set(ENSEMBLE_MODELS.filter(m => !m.optional).map(m => m.key)),
   fc: new Map(), en: new Map(), log: [], coverage: new Map(), // per location, memory only
   invalid: new Set(store.get('invalidModels') || []), enIds: store.get('ensembleIds') || {},
-  fog: { ...L.FOG_DEFAULTS }, verify: null, useWeights: false, useBias: false, win: 48, lastUpdate: null, busy: false,
+  fog: { ...L.FOG_DEFAULTS }, verify: null, auto: true, verifying: false, win: 48, lastUpdate: null, busy: false,
   imported: [], open: new Set(), status: null,
 };
 
@@ -85,7 +85,11 @@ function plannedCalls() {
 }
 function updateCost() {
   const c = plannedCalls();
-  $('#cost').innerHTML = 'כל רענון: ' + bdi(c.total) + ' בקשות לשירות התחזית (' + bdi(c.fc) + ' מודלים רגילים, ' + bdi(c.en) + ' אנסמבל). המגבלה החינמית: 10,000 ביום';
+  const spent = rows => rows.reduce((s, r) => s + (r.cost || 0), 0);
+  const last = spent(S.log), ver = S.verify ? spent(S.verify.log) : 0;
+  $('#cost').innerHTML = 'כל רענון: ' + bdi(c.total) + ' בקשות (' + bdi(c.fc) + ' מודלים רגילים, ' + bdi(c.en) + ' אנסמבל).'
+    + (last ? ' לפי שירות התחזית, הרענון האחרון נספר כ-' + bdi(Math.round(last)) + ' קריאות' + (ver ? ', ובדיקת הדיוק כ-' + bdi(Math.round(ver)) : '') + '.' : '')
+    + ' המכסה החינמית: 10,000 קריאות ביום לכל חיבור אינטרנט';
 }
 
 // ---------- refresh ----------
@@ -119,6 +123,8 @@ async function refresh() {
   if (okRows) setStatus('', where + 'עודכן ב-' + bdi(S.lastUpdate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })) + ' · ' + bdi(okRows) + ' מקורות');
   else setStatus('err', 'לא התקבלו נתונים. בדוק את החיבור לאינטרנט ונסה שוב');
   updateCost();
+  if (okRows && (!S.verify || S.verify.key !== locKey())) setTimeout(() => runVerification({ auto: true }), 0); // once per location per session
+  updateCost();
   renderAll();
 }
 
@@ -127,7 +133,7 @@ function missingVars(v, requested) {
 }
 
 function takeForecast(id, label, r) {
-  const row = { host: host('forecast'), model: label, status: r.status, ms: r.ms, ok: false };
+  const row = { host: host('forecast'), model: label, status: r.status, ms: r.ms, ok: false, cost: r.cost };
   if (r.invalidModel) { S.invalid.add(id); row.note = 'מזהה מודל לא תקין, ידולג'; logRow(row); return; }
   if (!r.ok) { row.note = r.error; logRow(row); return; }
   try {
@@ -151,7 +157,7 @@ async function fetchEnsemble(key, p) {
   const ids = S.enIds[key] ? [S.enIds[key]] : def.ids.filter(id => !S.invalid.has('e:' + id));
   for (const id of ids) {
     const r = await fetchModel('ensemble', '/v1/ensemble', id, ENSEMBLE_VARS, p);
-    const row = { host: host('ensemble'), model: def.label + ' · ' + id, status: r.status, ms: r.ms, ok: false };
+    const row = { host: host('ensemble'), model: def.label + ' · ' + id, status: r.status, ms: r.ms, ok: false, cost: r.cost };
     if (r.invalidModel) { S.invalid.add('e:' + id); row.note = 'מזהה לא תקין, מנסה את הבא'; logRow(row); continue; }
     if (!r.ok) { row.note = r.error; logRow(row); return; }
     try {
@@ -189,8 +195,15 @@ function useVisFor(id) { return !(String(id).startsWith('icon') || String(id).in
 function todayKey() { return new Date().toISOString().slice(0, 10); }
 
 // Pool all ensemble members onto the axis, so logic functions see one virtual model.
+const FAM_DET = Object.fromEntries(FORECAST_MODELS.map(m => [m.id, m.family]));
+const FAM_ENS = Object.fromEntries(ENSEMBLE_MODELS.map(m => [m.key, m.family]));
+const DET_OF_FAM = Object.fromEntries(FORECAST_MODELS.map(m => [m.family, m.id]));
+const famDet = id => FAM_DET[id] || id, famEns = key => FAM_ENS[key] || key;
+const locKey = () => S.loc ? S.loc.lat + ',' + S.loc.lon : '';
+
+// Pool all ensemble members onto the axis, so logic functions see one virtual model. memberFam maps member -> family.
 function pooled(times) {
-  const members = new Map();
+  const members = new Map(), memberFam = new Map(), count = new Map();
   for (const [key, m] of S.en) {
     prep(m);
     for (const [mid, vals] of m.members) {
@@ -198,21 +211,33 @@ function pooled(times) {
       for (const v of Object.keys(vals)) out[v] = times.map(t => { const i = at(m, t); return i == null ? null : vals[v][i]; });
       if (!useVisFor(m.id)) delete out.visibility;
       members.set(key + ':' + mid, out);
+      memberFam.set(key + ':' + mid, { fam: famEns(key), key });
     }
+    count.set(key, m.members.size);
   }
-  return { times, members };
+  return { times, members, memberFam, count };
 }
 
-function detSources() {
-  const w = S.useWeights && S.verify?.weights ? S.verify.weights : null;
-  return [...S.fc.entries()].map(([id, m]) => {
-    prep(m);
-    const bc = S.useBias && S.verify?.bias?.[id]?.enabled ? S.verify.bias[id].bias : null;
-    return { id, m, weight: w?.[id] ? w[id].w * S.fc.size : 1, bc };
-  });
+// Lead day (1, 2, 3+) of a local wall-clock hour key, for lead-dependent weights and ranges.
+function leadOf(t, tz) {
+  const h = (Date.parse(t + ':00Z') - Date.parse(L.nowKey(tz) + ':00Z')) / 3.6e6;
+  return Math.max(1, Math.min(3, Math.ceil(Math.max(h, 1) / 24)));
+}
+const autoOn = () => S.auto && S.verify && S.verify.key === locKey();
+// Temperature weight of a family at a lead: accuracy weight (mean 1) when it beat equal weights in the test, else 1.
+function tempW(fam, lead) {
+  const b = autoOn() ? S.verify.blend?.[lead] : null;
+  if (!b || !b.useSkill || !b.weights) return 1;
+  const id = DET_OF_FAM[fam], ids = Object.keys(b.weights);
+  return id && b.weights[id] != null ? b.weights[id] * ids.length : 1;
+}
+function rainW(fam) {
+  const r = autoOn() ? S.verify.rainW : null;
+  const id = DET_OF_FAM[fam];
+  return r && r.enough && id && r.w[id] != null ? r.w[id] : 1;
 }
 
-function hourUTC(t, tz) {
+function hourUTC(t) {
   // bias tables are in UTC hours; convert a local wall-clock key using the model's offset
   const off = [...S.fc.values()][0]?.meta?.utcOffset || 0;
   return new Date(Date.parse(t + ':00Z') - off * 1000).getUTCHours();
@@ -223,26 +248,50 @@ function compute() {
   if (!ax) return null;
   const { times, tz } = ax;
   const pool = pooled(times);
-  const dets = detSources();
+  const dets = [...S.fc.entries()].map(([id, m]) => ({ id, m: prep(m), fam: famDet(id), bc: autoOn() && S.verify.bias?.[id]?.enabled ? S.verify.bias[id].bias : null }));
+  // member weights: family weight split over that model's members (so a 51-member model does not outvote a 31-member one)
+  const memberW = (k, w) => { const f = pool.memberFam.get(k); return w(f.fam) / pool.count.get(f.key); };
+  const rainMW = new Map([...pool.members.keys()].map(k => [k, memberW(k, rainW)]));
+  pool.rainW = rainMW;
   const rows = times.map((t, i) => {
-    const srcs = dets.map(d => {
+    const lead = leadOf(t, tz);
+    const raw = dets.map(d => {
       const j = at(d.m, t);
       let v = j == null ? null : d.m.v.temperature_2m?.[j] ?? null;
-      if (v != null && d.bc) v -= d.bc[hourUTC(t, tz)];
-      return { id: d.id, value: v, weight: d.weight };
+      if (v != null && d.bc) v -= d.bc[hourUTC(t)];
+      return { id: d.id, fam: d.fam, value: v };
     });
-    for (const [key, m] of S.en) srcs.push({ id: 'ens:' + key, value: L.mean(L.ensValuesAt(prep(m), 'temperature_2m', at(m, t) ?? -1)), weight: 1 });
-    const c = L.consensus(srcs);
-    const ens = L.ensValuesAt(pool, 'temperature_2m', i);
+    for (const [key, m] of S.en) raw.push({ id: 'ens:' + key, fam: famEns(key), value: L.mean(L.ensValuesAt(prep(m), 'temperature_2m', at(m, t) ?? -1)) });
+    const perFam = {};
+    for (const s of raw) if (s.value != null) perFam[s.fam] = (perFam[s.fam] || 0) + 1;
+    const c = L.consensus(raw.map(s => ({ ...s, weight: s.value == null ? 0 : tempW(s.fam, lead) / perFam[s.fam] })));
+    // ensemble quantiles, family-weighted
+    const ev = [], ew = [], pv = [], pw = [];
+    for (const [k, mem] of pool.members) {
+      const a = mem.temperature_2m?.[i], p = mem.precipitation?.[i];
+      if (a != null) { ev.push(a); ew.push(memberW(k, f => tempW(f, lead))); }
+      if (p != null) { pv.push(p); pw.push(rainMW.get(k)); }
+    }
+    const q = x => L.weightedQuantile(ev, ew, x);
+    const ens = ev.length ? { n: ev.length, p10: q(0.1), p25: q(0.25), p50: q(0.5), p75: q(0.75), p90: q(0.9) } : null;
+    // range: calibrated by last month's errors of the blend at this lead, never narrower than the ensemble
+    let range = null;
+    if (c) {
+      const b = autoOn() ? S.verify.blend?.[lead] : null;
+      const lo = [b?.enough ? c.value + b.lo : null, ens?.p10 ?? (b?.enough ? null : c.min)].filter(v => v != null);
+      const hi = [b?.enough ? c.value + b.hi : null, ens?.p90 ?? (b?.enough ? null : c.max)].filter(v => v != null);
+      range = { lo: Math.min(...lo), hi: Math.max(...hi), calibrated: !!b?.enough };
+    }
     const precDet = dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.precipitation?.[j] ?? null; }).filter(v => v != null).sort((a, b) => a - b);
     const probDet = dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.precipitation_probability?.[j] ?? null; }).filter(v => v != null);
     const fogs = dets.map(d => { const j = at(d.m, t); return j == null ? null : L.fogIndex(d.m.v, j, S.fog, useVisFor(d.id)); }).filter(Boolean);
+    const wsum = pw.reduce((s, w) => s + w, 0);
     return {
-      t, c, ens: ens.length ? { n: ens.length, p10: L.quantile(ens, .1), p25: L.quantile(ens, .25), p50: L.quantile(ens, .5), p75: L.quantile(ens, .75), p90: L.quantile(ens, .9) } : null,
-      pq: (() => { const p = L.ensValuesAt(pool, 'precipitation', i); return p.length ? { p50: L.quantile(p, .5), p90: L.quantile(p, .9) } : null; })(),
+      t, lead, c, ens, range,
+      pq: pv.length ? { p50: L.weightedQuantile(pv, pw, 0.5), p90: L.weightedQuantile(pv, pw, 0.9) } : null,
+      rain: RAIN_THRESHOLDS.map(th => (pv.length ? 100 * pv.reduce((s, v, k) => s + (v >= th ? pw[k] : 0), 0) / wsum : null)),
       gust: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_gusts_10m?.[j]; })),
       dewSpread: L.mean(dets.map(d => { const j = at(d.m, t); const a = j == null ? null : d.m.v.temperature_2m?.[j], b = j == null ? null : d.m.v.dew_point_2m?.[j]; return a == null || b == null ? null : a - b; })),
-      rain: RAIN_THRESHOLDS.map(th => (pool.members.size ? L.rainProbAt(pool, i, th) : null)),
       precDet: precDet.length ? L.quantile(precDet, .5) : null, probDet: probDet.length ? L.mean(probDet) : null,
       fogDet: fogs.length ? Math.max(...fogs.map(f => f.score)) : null, fogSignals: [...new Set(fogs.flatMap(f => f.signals))],
       fogEns: pool.members.size ? L.ensFogAt(pool, i, S.fog, true) : null,
@@ -256,6 +305,23 @@ function compute() {
   return { times, tz, rows, pool };
 }
 
+// Rain over a window, weighted per member by its family's rain weight.
+function windowRain(D, idx, thr = 0.1) {
+  let w = 0, hit = 0;
+  const totals = [], tw = [];
+  for (const [k, mem] of D.pool.members) {
+    const a = mem.precipitation;
+    if (!a) continue;
+    let s = 0, seen = false;
+    for (const i of idx) if (a[i] != null) { s += a[i]; seen = true; }
+    if (!seen) continue;
+    const mw = D.pool.rainW.get(k) ?? 1;
+    w += mw; if (s >= thr) hit += mw;
+    totals.push(s); tw.push(mw);
+  }
+  return w ? { p: 100 * hit / w, n: totals.length, p10: L.weightedQuantile(totals, tw, 0.1), p50: L.weightedQuantile(totals, tw, 0.5), p90: L.weightedQuantile(totals, tw, 0.9) } : null;
+}
+
 // ---------- formatting ----------
 function timeLabel(t, withDay = true) {
   const d = new Date(t + ':00Z');
@@ -265,7 +331,7 @@ function timeLabel(t, withDay = true) {
 }
 function tempRange(r) {
   if (!r.c) return '–';
-  const lo = r.ens ? Math.min(r.ens.p10, r.c.min) : r.c.min, hi = r.ens ? Math.max(r.ens.p90, r.c.max) : r.c.max;
+  const lo = r.range?.lo ?? r.c.min, hi = r.range?.hi ?? r.c.max;
   return `<span class="fig">${bdi(n1(r.c.value) + '°', true)}</span> <span class="range">${bdi(n1(lo) + '–' + n1(hi), true)}</span>`;
 }
 function agreeTag(a) { return a ? `<span class="agree agree-${a}">${AGREE[a]}</span>` : '<span class="agree">מקור יחיד</span>'; }
@@ -284,18 +350,17 @@ const fPct = v => Math.round(v) + '%';
 
 function tempChartCfg(rows, withModels) {
   const series = [];
-  if (rows.some(r => r.ens)) series.push({ name: 'p10–p90 אנסמבל', type: 'band', cls: 's-band', lo: rows.map(r => r.ens?.p10 ?? null), hi: rows.map(r => r.ens?.p90 ?? null) });
-  else series.push({ name: 'טווח בין המודלים', type: 'band', cls: 's-band', lo: rows.map(r => r.c?.min ?? null), hi: rows.map(r => r.c?.max ?? null) });
+  series.push({ name: 'טווח סביר', type: 'band', cls: 's-band', lo: rows.map(r => r.range?.lo ?? null), hi: rows.map(r => r.range?.hi ?? null) });
   if (withModels) for (const [id, m] of S.fc) series.push({ name: m.label, type: 'line', cls: 's-model', thin: true, noLegend: true, noTip: true, vals: rows.map(r => { const j = at(prep(m), r.t); return j == null ? null : m.v.temperature_2m?.[j] ?? null; }) });
-  series.push({ name: 'קונצנזוס', type: 'line', cls: 's-main', vals: rows.map(r => r.c?.value ?? null) });
+  series.push({ name: 'תחזית משולבת', type: 'line', cls: 's-main', vals: rows.map(r => r.c?.value ?? null) });
   const tip = withModels ? i => {
     const r = rows[i];
     const list = [...S.fc.values()].map(m => { const j = at(m, r.t); const v = j == null ? null : m.v.temperature_2m?.[j]; return { name: m.label, v }; }).filter(x => x.v != null).sort((a, b) => b.v - a.v);
-    return [{ name: 'קונצנזוס', cls: 's-main', type: 'line', value: r.c ? fT(r.c.value) : null }, ...list.map(x => ({ name: x.name, cls: 's-model', type: 'line', value: fT(x.v) }))];
+    return [{ name: 'משולבת', cls: 's-main', type: 'line', value: r.c ? fT(r.c.value) : null }, ...list.map(x => ({ name: x.name, cls: 's-model', type: 'line', value: fT(x.v) }))];
   } : i => {
     const r = rows[i];
-    return [{ name: 'קונצנזוס', cls: 's-main', type: 'line', value: r.c ? fT(r.c.value) : null },
-      { name: r.ens ? 'p10–p90' : 'טווח מודלים', cls: 's-band', value: r.ens ? fT(r.ens.p10) + '–' + fT(r.ens.p90) : r.c ? fT(r.c.min) + '–' + fT(r.c.max) : null },
+    return [{ name: 'משולבת', cls: 's-main', type: 'line', value: r.c ? fT(r.c.value) : null },
+      { name: 'טווח סביר', cls: 's-band', value: r.range ? fT(r.range.lo) + '–' + fT(r.range.hi) : null },
       { name: 'הסכמה', value: r.c?.agreement ? AGREE[r.c.agreement].replace('הסכמה ', '') : null }];
   };
   return { times: rows.map(r => r.t), height: withModels ? 240 : 210, y: { fmt: fT, minSpan: 4 }, series, tip, label: 'טמפרטורה' };
@@ -377,11 +442,12 @@ function renderSummary(D) {
   const W24 = sliceWindow(D, 24), Wn = sliceWindow(D, S.win);
   const now = W24.rows[0];
   const ens = D.pool.members.size > 0;
-  const winProb = hours => (ens ? L.windowProb(D.pool, sliceWindow(D, hours).idx, 0.1) : null);
-  const tot = ens ? L.ensTotals(D.pool, W24.idx, 0.1) : null;
+  const winProb = hours => (ens ? windowRain(D, sliceWindow(D, hours).idx)?.p ?? null : null);
+  const tot = ens ? windowRain(D, W24.idx) : null;
   const fogMax = W24.rows.reduce((b, r) => { const v = fogOf(r) ?? -1; return v > b.v ? { v, t: r.t } : b; }, { v: -1, t: null });
   const fogInWin = Wn.rows.some(r => (fogOf(r) ?? 0) >= 30);
-  const lo = now ? (now.ens ? now.ens.p10 : now.c?.min) : null, hi = now ? (now.ens ? now.ens.p90 : now.c?.max) : null;
+  const lo = now?.range?.lo ?? null, hi = now?.range?.hi ?? null;
+  const how = autoOn() && S.verify.blend?.[1]?.enough ? (S.verify.blend[1].useSkill ? 'משוקלל לפי דיוק המודלים בחודש האחרון' : 'כל המודלים במשקל שווה (שקלול לפי דיוק לא שיפר כאן)') : 'כל המודלים במשקל שווה';
   const fogLine = fogMax.v >= 60 ? `סביר ב-${esc(timeLabel(fogMax.t))}` : fogMax.v >= 30 ? `אפשרי ב-${esc(timeLabel(fogMax.t))}` : 'אין סימנים';
   el.innerHTML = `
     ${staleNote(W24.stale)}
@@ -390,6 +456,7 @@ function renderSummary(D) {
         <div class="sec-head"><div class="eyebrow">${now ? esc(timeLabel(now.t)) : ''}</div>${helpBtn('summary')}</div>
         <div class="big">${now?.c ? bdi(n1(now.c.value) + '°', true) : '–'}</div>
         <div class="sub">${now?.c ? 'בין ' + bdi(n1(lo) + '° ל-' + n1(hi) + '°') : ''} ${now?.c ? agreeTag(now.c.agreement) : ''}</div>
+        <div class="muted small">${now?.c ? how : ''}</div>
       </div>
       <dl class="facts">
         <div><dt>גשם ב-3 השעות הקרובות</dt><dd><b>${bdi(pct(winProb(3)), true)}</b></dd></div>
@@ -477,104 +544,96 @@ function fold(id, title, html) {
 // ---------- verification ----------
 function dateStr(d, sep = '-') { return d.toISOString().slice(0, 10).replaceAll('-', sep); }
 
-async function runVerification() {
-  if (!S.loc) return;
+async function runVerification({ auto = false } = {}) {
+  if (!S.loc || S.verifying || !S.fc.size) return;
+  S.verifying = true;
+  const key = locKey();
   const btn = $('#verify-run');
-  btn.disabled = true; btn.textContent = 'מחשב…';
+  if (btn) { btn.disabled = true; btn.textContent = 'בודק…'; }
+  if (auto) setStatus('', $('#status').innerHTML.replace(/ · בודק דיוק…$/, '') + ' · בודק דיוק…');
   const vlog = [];
-  const out = { source: null, stations: [], obsT: new Map(), obsP: new Map(), stats: {}, rain: {}, weights: null, bias: {}, log: vlog };
-  const end = new Date(), start = new Date(Date.now() - VERIFY_DAYS * 864e5);
+  const out = { key, source: null, stations: [], obsT: new Map(), obsP: new Map(), stats: {}, rain: {}, bias: {}, blend: {}, rainW: null, log: vlog, at: new Date() };
+  const start = new Date(Date.now() - VERIFY_DAYS * 864e5), e5end = new Date(Date.now() - 6 * 864e5);
 
-  // observations: IMS when a token exists, else ERA5 (weak reference)
-  if (IMS_ENABLED && keys.ims) {
-    const r = await request('https://' + HOSTS.ims + '/v1/envista/stations', { headers: imsHeaders() });
-    vlog.push({ host: HOSTS.ims, model: 'רשימת תחנות', status: r.status, ms: r.ms, ok: r.ok, note: r.error });
-    if (r.ok) {
-      const near = L.nearestStations(L.parseImsStations(r.json), S.loc.lat, S.loc.lon, S.elevation === '' ? null : +S.elevation, 3);
-      for (const st of near) {
-        const url = `https://${HOSTS.ims}/v1/envista/stations/${encodeURIComponent(st.id)}/data?from=${dateStr(start, '/')}&to=${dateStr(end, '/')}`;
-        const d = await request(url, { headers: imsHeaders(), timeout: 60000 });
-        const recs = d.ok ? L.parseImsData(d.json) : [];
-        const T = L.toHourly(recs, 'TD', 'instant'), P = L.toHourly(recs, 'Rain', 'sum');
-        vlog.push({ host: HOSTS.ims, model: 'תחנה ' + st.name, status: d.status, ms: d.ms, ok: d.ok && T.size > 0, rows: T.size, note: d.error || (d.ok && !T.size ? 'אין ערוץ TD' : '') });
-        out.stations.push({ ...st, hours: T.size });
-        if (!out.obsT.size && T.size) { out.obsT = T; out.obsP = P; out.source = 'IMS · ' + st.name; out.station = st; }
-      }
-    }
-  }
-  if (!out.obsT.size) {
-    const e5end = new Date(Date.now() - 6 * 864e5);
-    const url = buildUrl('archive', '/v1/archive', { latitude: S.loc.lat, longitude: S.loc.lon, start_date: dateStr(start), end_date: dateStr(e5end), hourly: 'temperature_2m,precipitation', timezone: 'GMT' });
-    const r = await request(url, { timeout: 60000 });
-    vlog.push({ host: host('archive'), model: 'ERA5 (ייחוס חלש)', status: r.status, ms: r.ms, ok: r.ok, note: r.error });
-    if (r.ok && r.json?.hourly) {
-      const t = r.json.hourly.time.map(L.normTime);
-      t.forEach((k, i) => { const a = L.num(r.json.hourly.temperature_2m?.[i]), b = L.num(r.json.hourly.precipitation?.[i]); if (a != null) out.obsT.set(k, a); if (b != null) out.obsP.set(k, b); });
-      out.source = 'ERA5 (ייחוס חלש, לא מתאים לערפל או ראות)';
-    }
+  const url = buildUrl('archive', '/v1/archive', { latitude: S.loc.lat, longitude: S.loc.lon, start_date: dateStr(start), end_date: dateStr(e5end), hourly: 'temperature_2m,precipitation', timezone: 'GMT' });
+  const r = await request(url, { timeout: 60000 });
+  vlog.push({ host: host('archive'), model: 'ERA5', status: r.status, ms: r.ms, ok: r.ok, note: r.error, cost: r.cost });
+  if (r.ok && r.json?.hourly) {
+    r.json.hourly.time.map(L.normTime).forEach((k, i) => { const a = L.num(r.json.hourly.temperature_2m?.[i]), b = L.num(r.json.hourly.precipitation?.[i]); if (a != null) out.obsT.set(k, a); if (b != null) out.obsP.set(k, b); });
+    out.source = 'ERA5';
   }
 
   // previous runs per deterministic model, UTC
   const vars = [...PREV_VARS, ...PREV_VARS.flatMap(v => PREV_LEADS.map(l => v + '_previous_day' + l))];
-  const ids = [...S.fc.keys()];
-  await Promise.all(ids.map(async id => {
-    const r = await fetchModel('previous', '/v1/forecast', id, vars, { latitude: S.loc.lat, longitude: S.loc.lon, past_days: VERIFY_DAYS, forecast_days: 1, timezone: 'GMT', cell_selection: S.cell });
-    vlog.push({ host: host('previous'), model: S.fc.get(id).label, status: r.status, ms: r.ms, ok: r.ok, note: r.error });
-    if (!r.ok) return;
-    try {
-      const pr = L.parsePreviousRuns(r.json);
-      out.stats[id] = {}; out.rain[id] = {};
-      for (const lead of PREV_LEADS) {
-        const ft = pr.series.temperature_2m?.[lead], fp = pr.series.precipitation?.[lead];
-        if (ft) out.stats[id][lead] = L.errorStats(pr.times, ft, out.obsT);
-        if (fp) out.rain[id][lead] = L.rainStats(pr.times, fp, out.obsP, 1);
-      }
-      const f1 = pr.series.temperature_2m?.[1];
-      if (f1) out.bias[id] = L.hourlyBiasCorrection(pr.times, f1, out.obsT);
-    } catch (e) { vlog[vlog.length - 1].note = e.message; }
+  const runs = {};
+  await Promise.all([...S.fc.keys()].map(async id => {
+    const rr = await fetchModel('previous', '/v1/forecast', id, vars, { latitude: S.loc.lat, longitude: S.loc.lon, past_days: VERIFY_DAYS, forecast_days: 1, timezone: 'GMT', cell_selection: S.cell });
+    vlog.push({ host: host('previous'), model: S.fc.get(id).label, status: rr.status, ms: rr.ms, ok: rr.ok, note: rr.error, cost: rr.cost });
+    if (!rr.ok) return;
+    try { runs[id] = L.parsePreviousRuns(rr.json); } catch (e) { vlog[vlog.length - 1].note = e.message; }
   }));
-  const lead1 = Object.fromEntries(Object.entries(out.stats).map(([id, s]) => [id, s[1]]));
-  out.weights = L.modelWeights(lead1);
+  const ids = Object.keys(runs);
+  const times = ids.length ? runs[ids[0]].times : [];
+  const align = (id, v, lead) => { const pr = runs[id], a = pr.series[v]?.[lead]; if (!a) return null; const m = new Map(pr.times.map((t, i) => [t, a[i]])); return times.map(t => m.get(t) ?? null); };
+  for (const id of ids) {
+    out.stats[id] = {}; out.rain[id] = {};
+    for (const lead of PREV_LEADS) {
+      const ft = align(id, 'temperature_2m', lead), fp = align(id, 'precipitation', lead);
+      if (ft) out.stats[id][lead] = L.errorStats(times, ft, out.obsT);
+      if (fp) out.rain[id][lead] = L.rainStats(times, fp, out.obsP, 1);
+    }
+    const f1 = align(id, 'temperature_2m', 1);
+    if (f1) out.bias[id] = L.hourlyBiasCorrection(times, f1, out.obsT);
+  }
+  if (out.obsT.size) for (const lead of PREV_LEADS) {
+    const series = {};
+    for (const id of ids) { const a = align(id, 'temperature_2m', lead); if (a) series[id] = a; }
+    out.blend[lead] = L.evaluateBlend(times, series, out.obsT);
+  }
+  out.rainW = L.rainWeights(Object.fromEntries(ids.map(id => [id, out.rain[id]?.[1]])));
+  S.verifying = false;
+  if (locKey() !== key) return; // location changed meanwhile
   S.verify = out;
-  btn.disabled = false; btn.textContent = 'חשב אימות מחדש';
+  updateCost();
+  if (auto && S.lastUpdate) setStatus('', $('#status').innerHTML.replace(/ · בודק דיוק…$/, ''));
   renderAll();
 }
 
 function renderVerify() {
   const el = $('#models-verify');
-  const V = S.verify;
-  const nf = S.fc.size;
-  const ims = IMS_ENABLED && keys.ims;
-  const cost = nf + (ims ? 4 : 1);
+  const V = S.verify && S.verify.key === locKey() ? S.verify : null;
   if (!S.fc.size) { el.innerHTML = ''; return; }
-  let html = `
-    <p class="muted">כמה כל מודל צדק בחודש האחרון במיקום הזה${ims ? '' : ' (לפי ERA5, ייחוס גס)'}</p>
-    <button type="button" id="verify-run" class="btn">${V ? 'בדוק שוב' : 'בדוק דיוק'}</button>
-    <span class="muted small">${bdi(cost)} בקשות</span>`;
-  if (V) {
-    html += `<p class="msg ${V.obsT.size ? 'ok' : 'err'}">${V.obsT.size ? 'ייחוס: ' + esc(V.source) + ' · ' + bdi(V.obsT.size) + ' שעות' : 'לא התקבלו מדידות לייחוס'}</p>`;
-    if (V.stations.length) html += `<div class="table-wrap"><table><thead><tr><th>תחנה</th><th>מרחק</th><th>הפרש גובה</th><th>שעות</th></tr></thead><tbody>${V.stations.map(s => `<tr><td>${esc(s.name)}</td><td>${bdi(n1(s.km))} ק״מ</td><td>${s.dz == null ? '–' : bdi(n0(s.dz)) + ' מ׳'}</td><td>${bdi(s.hours)}</td></tr>`).join('')}</tbody></table></div>`;
-    html += `<h2>טמפרטורה: שגיאה לפי טווח</h2><div class="table-wrap"><table><thead><tr><th>מודל</th>${PREV_LEADS.map(l => `<th>MAE יום ${l}</th>`).join('')}<th>הטיה יום 1</th><th>n</th><th>משקל</th></tr></thead><tbody>${Object.keys(V.stats).map(id => {
-      const s = V.stats[id], w = V.weights?.[id];
-      return `<tr><td>${esc(S.fc.get(id)?.label || id)}</td>${PREV_LEADS.map(l => `<td>${bdi(n1(s[l]?.mae), true)}</td>`).join('')}<td>${bdi((s[1]?.bias > 0 ? '+' : '') + n1(s[1]?.bias), true)}</td><td>${bdi(s[1]?.n ?? 0)}</td><td>${w ? (w.enough ? bdi(n0(w.w * 100) + '%', true) : '<span class="muted small">אין מספיק נתונים</span>') : '–'}</td></tr>`;
+  const name = id => esc(S.fc.get(id)?.label || id);
+  let html = `<p class="muted">כמה כל מודל צדק בחודש האחרון במיקום הזה, מול ERA5 (שחזור מזג האוויר ברזולוציה של כ-30 ק״מ). הבדיקה רצה אוטומטית פעם אחת לכל מיקום</p>`;
+  if (!V) html += `<p class="muted">${S.verifying ? 'בודק…' : ''}</p><button type="button" id="verify-run" class="btn" ${S.verifying ? 'disabled' : ''}>בדוק עכשיו</button>`;
+  else if (!V.obsT.size) html += `<p class="msg err">לא התקבלו נתוני ייחוס</p><button type="button" id="verify-run" class="btn">נסה שוב</button>`;
+  else {
+    const b1 = V.blend[1];
+    html += `<p class="msg ok">ייחוס: ERA5 · ${bdi(V.obsT.size)} שעות</p>`;
+    if (b1?.enough) html += `
+      <dl class="facts verify-facts">
+        <div><dt>התחזית המשולבת, יום אחד מראש</dt><dd>שגיאה ממוצעת <b>${bdi(n1(b1.maeBlend) + '°')}</b> · המודל הבודד הטוב ביותר: ${name(b1.best?.id)} ${bdi(n1(b1.best?.mae) + '°')}</dd></div>
+        <div><dt>שקלול</dt><dd>${PREV_LEADS.map(l => { const b = V.blend[l]; return `יום ${l}: ${!b?.enough ? 'אין מספיק נתונים' : b.useSkill ? 'לפי דיוק' : 'שווה'}`; }).join(' · ')}</dd></div>
+        <div><dt>הטווח שמוצג בסיכום</dt><dd>התקיים ב-<b>${bdi(pct((b1.coverage ?? 0) * 100))}</b> מהשעות בבדיקה (היעד: 80%)</dd></div>
+        <div><dt>גשם</dt><dd>${V.rainW?.enough ? 'מודלי האנסמבל משוקללים לפי הדיוק בגשם' : `שקלול שווה (רק ${bdi(V.rainW?.events ?? 0)} שעות גשם בחודש, צריך לפחות 5)`}</dd></div>
+      </dl>`;
+    html += `<div class="table-wrap"><table><thead><tr><th>מודל</th>${PREV_LEADS.map(l => `<th>שגיאה יום ${l}</th>`).join('')}<th>משקל יום 1</th><th>תיקון הטיה</th></tr></thead><tbody>${Object.keys(V.stats).map(id => {
+      const s = V.stats[id], w = V.blend[1]?.useSkill ? V.blend[1].weights?.[id] : null, bc = V.bias[id];
+      return `<tr><td>${name(id)}</td>${PREV_LEADS.map(l => `<td>${bdi(n1(s[l]?.mae) + '°', true)}</td>`).join('')}<td>${w != null ? bdi(n0(w * 100) + '%', true) : '–'}</td><td class="small">${bc?.enabled ? 'פעיל (' + bdi(n1(bc.maeBefore) + '→' + n1(bc.maeAfter), true) + ')' : bc?.reason === 'few-days' ? 'מעט נתונים' : 'לא משפר'}</td></tr>`;
     }).join('')}</tbody></table></div>
-    <p class="muted small">משקל ∝ 1/MSE, עם הצרה לעבר משקל שווה (k=48) ומינימום 72 זוגות שעה</p>
-    <h2>גשם ≥1 מ״מ, יום 1</h2><div class="table-wrap"><table><thead><tr><th>מודל</th><th>שיעור פגיעה</th><th>אזעקות שווא</th><th>Brier</th><th>n</th></tr></thead><tbody>${Object.keys(V.rain).map(id => { const r = V.rain[id][1] || {}; return `<tr><td>${esc(S.fc.get(id)?.label || id)}</td><td>${bdi(r.pod == null ? '–' : pct(r.pod * 100), true)}</td><td>${bdi(r.far == null ? '–' : pct(r.far * 100), true)}</td><td>${bdi(r.brier == null ? '–' : r.brier.toFixed(3), true)}</td><td>${bdi(r.n ?? 0)}</td></tr>`; }).join('')}</tbody></table></div>
-    <h2>תיקון הטיה לפי שעה ביום</h2><div class="table-wrap"><table><thead><tr><th>מודל</th><th>ימים</th><th>MAE לפני</th><th>MAE אחרי</th><th>מצב</th></tr></thead><tbody>${Object.entries(V.bias).map(([id, b]) => `<tr><td>${esc(S.fc.get(id)?.label || id)}</td><td>${bdi(b.days)}</td><td>${bdi(n1(b.maeBefore), true)}</td><td>${bdi(n1(b.maeAfter), true)}</td><td>${b.enabled ? 'משפר' : b.reason === 'few-days' ? 'פחות מ-14 ימים' : 'לא משפר'}</td></tr>`).join('')}</tbody></table></div>
-    <p class="muted small">התיקון נבדק על השליש האחרון של החלון אחרי התאמה על השאר, ומופעל רק אם הוא מוריד את ה-MAE</p>
-    <label class="check"><input type="checkbox" id="use-weights" ${S.useWeights ? 'checked' : ''}> השתמש במשקלים המכוילים בקונצנזוס</label>
-    <label class="check"><input type="checkbox" id="use-bias" ${S.useBias ? 'checked' : ''}> החל תיקון הטיה במודלים שבהם הוא משפר</label>
+    <p class="muted small">שגיאה = ממוצע ההפרש המוחלט במעלות. המשקלים והתיקון נבדקו על השליש האחרון של החודש אחרי התאמה על השאר, ומופעלים רק אם הם משפרים</p>
+    <label class="check"><input type="checkbox" id="auto-on" ${S.auto ? 'checked' : ''}> שקלול, תיקון הטיה וטווח לפי הבדיקה</label>
+    <button type="button" id="verify-run" class="btn quiet">בדוק שוב</button>
     ${fold('vlog', 'פרטי הבקשות', logTable(V.log))}`;
   }
   el.innerHTML = fold('verify', 'דיוק המודלים', `<div class="sec-head"><span></span>${helpBtn('verify')}</div>` + html);
-  $('#verify-run')?.addEventListener('click', runVerification);
-  $('#use-weights')?.addEventListener('change', e => { S.useWeights = e.target.checked; renderAll(); });
-  $('#use-bias')?.addEventListener('change', e => { S.useBias = e.target.checked; renderAll(); });
+  $('#verify-run')?.addEventListener('click', () => runVerification());
+  $('#auto-on')?.addEventListener('change', e => { S.auto = e.target.checked; renderAll(); });
 }
 
 function logTable(rows) {
   if (!rows.length) return '';
-  return `<div class="table-wrap"><table class="log"><thead><tr><th>מקור</th><th>HTTP</th><th>שורות</th><th>זמן</th><th>הערה</th></tr></thead><tbody>${rows.map(r => `<tr class="${r.ok ? (r.missing?.length ? 'row-warn' : 'row-ok') : 'row-err'}"><td>${esc(r.model)}<div class="muted small" dir="ltr">${esc(r.host)}</div></td><td>${bdi(r.status || '–')}</td><td>${bdi(r.rows ?? '–')}${r.members ? ' · ' + bdi(r.members) + ' חברים' : ''}</td><td>${r.ms != null ? bdi(Math.round(r.ms)) + ' ms' : '–'}</td><td class="small">${esc(r.note || '')}${r.missing?.length ? 'חסרים: ' + esc(r.missing.join(', ')) : ''}${r.step > 1 ? ' · צעד ' + r.step + ' ש׳' : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  return `<div class="table-wrap"><table class="log"><thead><tr><th>מקור</th><th>HTTP</th><th>שורות</th><th>קריאות</th><th>זמן</th><th>הערה</th></tr></thead><tbody>${rows.map(r => `<tr class="${r.ok ? (r.missing?.length ? 'row-warn' : 'row-ok') : 'row-err'}"><td>${esc(r.model)}<div class="muted small" dir="ltr">${esc(r.host)}</div></td><td>${bdi(r.status || '–')}</td><td>${bdi(r.rows ?? '–')}${r.members ? ' · ' + bdi(r.members) + ' חברים' : ''}</td><td>${r.cost != null ? bdi(Math.round(r.cost * 10) / 10) : '–'}</td><td>${r.ms != null ? bdi(Math.round(r.ms)) + ' ms' : '–'}</td><td class="small">${esc(r.note || '')}${r.missing?.length ? 'חסרים: ' + esc(r.missing.join(', ')) : ''}${r.step > 1 ? ' · צעד ' + r.step + ' ש׳' : ''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 function renderLog() { $('#fetch-log').innerHTML = logTable(S.log); }
 

@@ -135,3 +135,25 @@ The radar map uses Leaflet 1.9.4 (vendored in `vendor/leaflet`, BSD-2-Clause) wi
 tiles (`https://{a-d}.basemaps.cartocdn.com/...`, English and local names). If four CARTO tiles fail before any load,
 the map switches to OpenStreetMap standard tiles (drawn greyscale). Neither host was reachable from the build environment,
 so only mocked tiles were tested; a browser test covers the fallback.
+
+## Quota and duplicates (2026-11-30)
+
+- The free quota is per IP address: `X-RateLimit-Limit: 10000`, `X-RateLimit-Window: 86400`. Heavy requests count as
+  several calls, and every ensemble member adds variables. The real cost of each request is in `x-ratelimit-cost`,
+  which is exposed to browsers; the app sums it per refresh and per accuracy check (settings → models). The build
+  environment exhausted its own daily quota during testing (`429`, `Retry-After` ≈ 16 h); users have their own IP quota.
+- Duplicates removed from the model list (identical or near-identical over most of the world):
+  `gfs_global` = `gfs_seamless` (mean |diff| 0.0 °C over 5 days), `icon_seamless` = `icon_eu` over Israel, and
+  `ukmo_seamless` / `meteofrance_seamless` equal their global/European variants. `ecmwf_ifs025` (0.88 °C from
+  `ecmwf_ifs`, same model) was dropped too. `metno/knmi/dmi_seamless` return ECMWF IFS outside Europe.
+  `gfs_graphcast025` and `kma_seamless` are accepted IDs but returned no values at this point.
+
+## Blending
+
+- Each model family (deterministic + its ensemble, e.g. IFS HRES + IFS ENS) has weight 1, split over its members.
+- Per lead day 1–3, `evaluateBlend` fits inverse-MSE weights on the first 2/3 of the 30-day window and keeps them only
+  if they beat equal weights on the last 1/3 (MAE). Hourly bias correction per model follows the same rule.
+- The displayed range is the blend's q10–q90 error at that lead (obs ≈ blend − error), widened to the weighted
+  ensemble p10–p90 when that is wider. Its coverage on the test third is shown (target 80%).
+- Rain: ensemble members are weighted by their family's Brier score at 1 mm (lead 1), only with ≥ 5 rain hours.
+- Reference is ERA5 (~30 km). The weights learn to match ERA5 at the point, not a station.

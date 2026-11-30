@@ -215,3 +215,44 @@ test('radar: echo grid, shift, motion and nearest echo', () => {
   assert.equal(L.compassHe(ne.bearing), 'מזרח');
   assert.equal(L.compassHe(0), 'צפון'); assert.equal(L.compassHe(225), 'דרום-מערב'); assert.equal(L.compassHe(350), 'צפון');
 });
+
+test('weighted quantile', () => {
+  assert.equal(L.weightedQuantile([1, 2, 3], [1, 1, 1], 0.5), 2);
+  assert.equal(L.weightedQuantile([1, 2, 3], [0, 0, 5], 0.5), 3);
+  assert.ok(L.weightedQuantile([0, 10], [3, 1], 0.5) < 5, 'heavier low value pulls the median down');
+  assert.equal(L.weightedQuantile([], [], 0.5), null);
+});
+
+function synthSeries(days, biasA, noiseA, biasB, noiseB, biasC, noiseC) {
+  const times = [], obs = new Map(), A = [], B = [], C = [];
+  let s = 1;
+  const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32 - 0.5);
+  for (let d = 0; d < days; d++) for (let h = 0; h < 24; h++) {
+    const t = new Date(Date.UTC(2026, 0, 1 + d, h)).toISOString().slice(0, 16), o = 15 + 5 * Math.sin(h / 24 * 6.28);
+    times.push(t); obs.set(t, o);
+    A.push(o + biasA + noiseA * rnd()); B.push(o + biasB + noiseB * rnd()); C.push(o + biasC + noiseC * rnd());
+  }
+  return { times, obs, series: { a: A, b: B, c: C } };
+}
+
+test('blend: skill weights chosen only when they win on the test part; range covers ~80%', () => {
+  const g = synthSeries(30, 0, 1, 0.5, 6, -0.5, 6); // model a is far better
+  const r = L.evaluateBlend(g.times, g.series, g.obs);
+  assert.equal(r.enough, true);
+  assert.equal(r.useSkill, true);
+  assert.ok(r.weights.a > r.weights.b && r.weights.a > r.weights.c);
+  assert.ok(r.maeSkill < r.maeEqual);
+  assert.ok(r.lo < 0 && r.hi > 0);
+  assert.ok(r.coverage > 0.65 && r.coverage < 0.95, 'coverage ' + r.coverage);
+  const eq = synthSeries(30, 0, 2, 0, 2, 0, 2); // all equal: weights must not be forced
+  const r2 = L.evaluateBlend(eq.times, eq.series, eq.obs);
+  assert.ok(r2.enough && (r2.useSkill === false || Math.abs(r2.maeSkill - r2.maeEqual) < 0.05));
+  assert.equal(L.evaluateBlend(g.times.slice(0, 24), g.series, g.obs).enough, false, 'too few hours');
+});
+
+test('rain weights need observed rain and favour lower Brier', () => {
+  const dry = L.rainWeights({ a: { n: 100, events: 2, brier: 0.01 }, b: { n: 100, events: 2, brier: 0.05 } });
+  assert.equal(dry.enough, false); assert.equal(dry.w.a, 1);
+  const wet = L.rainWeights({ a: { n: 100, events: 20, brier: 0.02 }, b: { n: 100, events: 20, brier: 0.08 } });
+  assert.equal(wet.enough, true); assert.ok(wet.w.a > 1 && wet.w.b < 1 && wet.w.b > 0.5);
+});

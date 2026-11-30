@@ -100,10 +100,16 @@ test('one field: paste a location and the forecast loads', async () => {
   // models tab: charts and accuracy check
   await p.click('[aria-controls="tab-models"]');
   assert.ok(await p.locator('#models-main svg.cf-svg').count() >= 4, 'model charts drawn');
-  await p.click('details[data-fold="verify"] > summary');
-  await p.click('#verify-run');
+  // the accuracy check runs on its own after the forecast loads
   await p.waitForFunction(() => /ייחוס: ERA5/.test(document.querySelector('#models-verify').textContent), null, { timeout: 60000 });
-  assert.match(await p.textContent('#models-verify'), /MAE יום 1/);
+  await p.click('details[data-fold="verify"] > summary');
+  const ver = await p.textContent('#models-verify');
+  assert.match(ver, /שגיאה יום 1/);
+  assert.match(ver, /התקיים ב-\d+%/, 'range coverage reported');
+  assert.match(ver, /NCEP GFS/);
+  assert.ok(!/GFS Global|ICON Global|IFS 0\.25/.test(await p.textContent('#fc-models')), 'duplicate models removed from settings');
+  assert.match(await p.textContent('#tab-summary'), /משוקלל לפי דיוק|במשקל שווה/);
+  await p.click('#verify-run');
   assert.ok(await p.isVisible('#verify-run'), 'verify section stays open after re-render');
   await shot(p, 'models');
   assert.ok(!calls.some(u => u.includes('api.ims.gov.il')), 'IMS is not called');
