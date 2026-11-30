@@ -1,0 +1,10 @@
+{
+  "name": "point-forecast",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/logic.test.mjs tests/location.test.mjs",
+    "test:e2e": "node --test tests/e2e.test.mjs",
+    "fixtures": "node tests/make-fixtures.mjs"
+  }
+}

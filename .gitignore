@@ -1,0 +1,9 @@
+# forecast logs and downloaded data stay local
+*.csv
+!fixtures/*.csv
+*.xlsx
+forecast_log*
+__pycache__/
+.DS_Store
+node_modules/
+test-results/

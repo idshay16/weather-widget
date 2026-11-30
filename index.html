@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; connect-src https://api.open-meteo.com https://ensemble-api.open-meteo.com https://previous-runs-api.open-meteo.com https://archive-api.open-meteo.com https://customer-api.open-meteo.com https://customer-ensemble-api.open-meteo.com https://customer-previous-runs-api.open-meteo.com https://customer-archive-api.open-meteo.com https://api.ims.gov.il">
+<meta name="color-scheme" content="light dark">
+<title>תחזית לנקודה</title>
+<link rel="stylesheet" href="css/app.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3' fill='%232c5d8a'/%3E%3Ccircle cx='8' cy='8' r='6.5' fill='none' stroke='%232c5d8a' stroke-width='1.2'/%3E%3C/svg%3E">
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <div class="mark"><span class="pin" aria-hidden="true"></span>תחזית לנקודה</div>
+    <div class="refresh-box">
+      <button type="button" id="refresh" class="btn primary">משוך עדכון</button>
+    </div>
+  </div>
+  <div class="wrap">
+    <form id="loc-form" class="loc" autocomplete="off">
+      <label class="sr" for="loc-input">קואורדינטות</label>
+      <input id="loc-input" name="loc" type="text" inputmode="text" dir="ltr" placeholder="32.0853, 34.7818 או קישור מפות" spellcheck="false">
+      <button type="submit" class="btn">החל</button>
+    </form>
+    <div class="loc-row">
+      <label class="sr" for="loc-label">שם</label>
+      <input id="loc-label" type="text" placeholder="שם (אופציונלי)" maxlength="40">
+      <button type="button" id="geo" class="btn quiet">המיקום שלי</button>
+      <button type="button" id="save-loc" class="btn quiet">שמור</button>
+      <select id="saved" aria-label="מיקומים שמורים" hidden></select>
+    </div>
+    <p id="loc-msg" class="msg" role="status"></p>
+    <p id="cost" class="muted small"></p>
+    <p id="done-msg" class="msg" role="status" hidden></p>
+  </div>
+</header>
+  <nav class="tabs" role="tablist" aria-label="לשוניות">
+    <button type="button" role="tab" id="tab-summary-btn" aria-controls="tab-summary" aria-selected="true">סיכום</button>
+    <button type="button" role="tab" aria-controls="tab-forecast" aria-selected="false" tabindex="-1">תחזית</button>
+    <button type="button" role="tab" aria-controls="tab-ensemble" aria-selected="false" tabindex="-1">אנסמבל</button>
+    <button type="button" role="tab" aria-controls="tab-fog" aria-selected="false" tabindex="-1">ערפל</button>
+    <button type="button" role="tab" aria-controls="tab-verify" aria-selected="false" tabindex="-1">אימות</button>
+    <button type="button" role="tab" id="tab-settings-btn" aria-controls="tab-settings" aria-selected="false" tabindex="-1">הגדרות</button>
+  </nav>
+
+<main class="wrap">
+  <section id="tab-summary" role="tabpanel" aria-labelledby="tab-summary-btn"></section>
+  <section id="tab-forecast" role="tabpanel" hidden></section>
+  <section id="tab-ensemble" role="tabpanel" hidden></section>
+  <section id="tab-fog" role="tabpanel" hidden></section>
+  <section id="tab-verify" role="tabpanel" hidden></section>
+  <section id="tab-settings" role="tabpanel" aria-labelledby="tab-settings-btn" hidden>
+    <div class="card">
+      <h2>מיקום</h2>
+      <div class="grid-form">
+        <label>אזור זמן<input id="tz" type="text" dir="ltr" placeholder="auto"></label>
+        <label>גובה בפועל (מ׳)<input id="elev" type="number" dir="ltr" placeholder="אוטומטי"></label>
+        <label>בחירת תא<select id="cell"><option value="land">land</option><option value="sea">sea</option><option value="nearest">nearest</option></select></label>
+        <label>ימי תחזית<input id="fdays" type="number" min="1" max="16" value="7" dir="ltr"></label>
+        <label>ימים אחורה<input id="pdays" type="number" min="0" max="92" value="1" dir="ltr"></label>
+      </div>
+      <label class="check"><input type="checkbox" id="nodown"> בטל הורדת סקאלה לפי גובה (elevation=nan)</label>
+      <div class="row-actions">
+        <button type="button" id="sens" class="btn quiet">בדיקת רגישות לגובה ולתא</button>
+      </div>
+      <div id="sens-out"></div>
+      <label class="check"><input type="checkbox" id="remember-loc"> זכור מיקומים שמורים במכשיר הזה</label>
+      <div class="row-actions">
+        <button type="button" id="forget-loc" class="btn quiet" hidden>מחק מיקומים שמורים</button>
+        <button type="button" id="share-loc" class="btn quiet">העתק קישור עם המיקום</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>מפתחות</h2>
+      <form id="keys-form" autocomplete="off">
+        <label for="key-om">מפתח Open-Meteo <span class="muted small">אופציונלי, לשימוש מסחרי בלבד</span></label>
+        <div class="key-row">
+          <input id="key-om" type="password" dir="ltr" spellcheck="false">
+          <button type="button" class="btn quiet" data-reveal="key-om" aria-pressed="false">הצג</button>
+          <button type="button" class="btn quiet" data-test="om">בדוק מפתח</button>
+        </div>
+        <p id="test-om" class="msg" role="status"></p>
+        <label for="key-ims">טוקן IMS <span class="muted small">נדרש למדידות תחנה</span></label>
+        <div class="key-row">
+          <input id="key-ims" type="password" dir="ltr" spellcheck="false">
+          <button type="button" class="btn quiet" data-reveal="key-ims" aria-pressed="false">הצג</button>
+          <button type="button" class="btn quiet" data-test="ims">בדוק מפתח</button>
+        </div>
+        <p id="test-ims" class="msg" role="status"></p>
+        <label class="check"><input type="checkbox" id="remember-keys"> זכור במכשיר הזה</label>
+        <button type="button" id="forget-keys" class="btn quiet">שכח מפתחות</button>
+      </form>
+      <p class="muted small">ברירת המחדל: המפתחות נשמרים רק בזיכרון הדף ונעלמים ברענון. טוקן IMS מבקשים דרך השירות המטאורולוגי (api.ims.gov.il), והאישור לא תמיד מיידי</p>
+    </div>
+
+    <div class="card">
+      <h2>מודלים</h2>
+      <h3>דטרמיניסטיים</h3>
+      <div id="fc-models" class="checks"></div>
+      <h3>אנסמבל</h3>
+      <div id="en-models" class="checks"></div>
+      <p class="muted small">כל מודל נמשך בבקשה נפרדת. מודל שלא מחזיר נתונים לנקודה, או שהמזהה שלו נדחה, מדולג בפעם הבאה</p>
+    </div>
+
+    <div class="card">
+      <h2>משיכה אחרונה</h2>
+      <div id="fetch-log"><p class="muted">עוד לא בוצעה משיכה</p></div>
+    </div>
+
+    <div class="card">
+      <h2>בדיקת היתכנות</h2>
+      <p class="muted small">בודק מהדפדפן הזה אם כל API עונה ומאפשר CORS, ואילו עמודות חוזרות</p>
+      <button type="button" id="diag" class="btn quiet">הרץ בדיקה</button>
+      <div id="diag-out"></div>
+    </div>
+
+    <div class="card">
+      <h2>ייבוא וייצוא</h2>
+      <label for="import-file">קובץ CSV או JSON מ-Open-Meteo</label>
+      <input id="import-file" type="file">
+      <label for="import-text">או הדבק את התוכן</label>
+      <textarea id="import-text" rows="4" dir="ltr" spellcheck="false"></textarea>
+      <button type="button" id="import-go" class="btn quiet">טען</button>
+      <p id="import-msg" class="msg" role="status"></p>
+      <div class="row-actions">
+        <button type="button" id="export-csv" class="btn quiet">ייצוא CSV</button>
+        <button type="button" id="export-json" class="btn quiet">ייצוא JSON</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>נתוני מזג אוויר: <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo.com</a>, ברישיון <a href="https://creativecommons.org/licenses/by/4.0/" rel="noopener noreferrer">CC BY 4.0</a>. מדידות: השירות המטאורולוגי הישראלי, בכפוף לתנאי השימוש שלו</p>
+  <p>הקואורדינטות והמפתחות לא נשלחים לשום מקום חוץ מה-API עצמו</p>
+</footer>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

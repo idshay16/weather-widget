@@ -1,0 +1,173 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import * as L from '../js/logic.js';
+
+const fx = name => readFileSync(new URL('../fixtures/' + name, import.meta.url), 'utf8');
+
+test('JSON single model: bare column names go to the requested model', () => {
+  const ds = L.parseJSONText(fx('forecast_ecmwf_ifs.json'), 'x', 'ecmwf_ifs');
+  assert.equal(ds.kind, 'forecast');
+  assert.equal(ds.meta.tz, 'Asia/Jerusalem');
+  assert.equal(ds.times.length, 72);
+  const st = { fc: new Map(), en: new Map() };
+  assert.deepEqual(L.ingest(st, ds), ['ecmwf_ifs']);
+  const m = st.fc.get('ecmwf_ifs');
+  assert.ok(m.v.temperature_2m.every(v => typeof v === 'number'));
+  assert.ok(m.v.cloud_cover_low, 'cloud_cover_low must not be read as cloud_cover + model "low"');
+  assert.equal(m.v.cloud_cover, undefined);
+});
+
+test('JSON multi-model suffixes and member columns', () => {
+  const o = { timezone: 'UTC', hourly: { time: ['2026-01-01T00:00', '2026-01-01T01:00'],
+    temperature_2m_gfs_seamless: [1, 2], cloud_cover_low_icon_seamless: [10, 20], temperature_2m_member03_icon_seamless: [3, 4], weird_col: [0, 0] } };
+  const ds = L.parseJSONObject(o, 'x');
+  assert.equal(ds.kind, 'ensemble');
+  assert.deepEqual(ds.ignored, ['weird_col']);
+  const c = ds.cols.find(c => c.member === '03');
+  assert.equal(c.model, 'icon_seamless');
+  assert.equal(ds.cols.find(c => c.v === 'cloud_cover_low').model, 'icon_seamless');
+});
+
+test('JSON error and missing hourly', () => {
+  assert.throws(() => L.parseJSONText('{"error":true,"reason":"bad model"}'), /bad model/);
+  assert.throws(() => L.parseJSONText('{"daily":{}}'), /hourly/);
+  assert.throws(() => L.parseJSONText('{oops'), /JSON/);
+});
+
+test('CSV with metadata rows and units in headers', () => {
+  const ds = L.parseCSV(fx('forecast_multi.csv'), 'csv');
+  assert.equal(ds.meta.tz, 'Asia/Jerusalem');
+  assert.equal(ds.times[0], '2026-01-15T00:00');
+  const st = { fc: new Map(), en: new Map() };
+  L.ingest(st, ds);
+  const m = st.fc.get('icon_seamless');
+  assert.ok(m && m.v.temperature_2m.length === 24 && m.v.cloud_cover_low.length === 24);
+});
+
+test('CSV without time header fails clearly; BOM and Excel serial times', () => {
+  assert.throws(() => L.parseCSV('a,b\n1,2'), /time/);
+  const ds = L.parseCSV('﻿time,temperature_2m\n46037.5,10\n', 'x', 'm');
+  assert.equal(ds.times[0], '2026-01-15T12:00');
+});
+
+test('ensemble statistics on fixture', () => {
+  const ds = L.parseJSONText(fx('ensemble_gfs025.json'), 'e', 'gfs025');
+  const st = { fc: new Map(), en: new Map() };
+  L.ingest(st, ds);
+  const m = st.en.get('gfs025');
+  assert.equal(m.members.size, 31); // control + 30
+  assert.ok(m.members.has('00'));
+  assert.equal(L.stepHours(m), 3);
+  const vals = L.ensValuesAt(m, 'temperature_2m', 0);
+  assert.equal(vals.length, 31);
+  assert.ok(vals[0] <= vals[30]);
+  const rainIdx = m.times.map((t, i) => (t.startsWith('2026-01-17') ? i : -1)).filter(i => i >= 0);
+  const tot = L.ensTotals(m, rainIdx, 0.1);
+  assert.equal(tot.n, 31);
+  assert.ok(tot.p10 <= tot.p50 && tot.p50 <= tot.p90 && tot.p90 > 0);
+  assert.equal(L.windowProb(m, rainIdx, 0.1), 100);
+  const dryIdx = m.times.map((t, i) => (t.startsWith('2026-01-15') ? i : -1)).filter(i => i >= 0);
+  assert.equal(L.windowProb(m, dryIdx, 0.1), 0);
+  // fog on day 2 early morning in the fixture
+  const i5 = m.times.indexOf('2026-01-16T03:00');
+  assert.ok(L.ensFogAt(m, i5) >= 50);
+});
+
+test('quantile, weighted median, consensus and agreement', () => {
+  assert.equal(L.quantile([1, 2, 3, 4], 0.5), 2.5);
+  assert.equal(L.quantile([], 0.5), null);
+  assert.equal(L.weightedMedian([1, 2, 10]), 2);
+  assert.equal(L.weightedMedian([1, 2, 10], [1, 1, 5]), 10);
+  assert.equal(L.weightedMedian([1, 3], [1, 1]), 2);
+  const c = L.consensus([{ value: 10 }, { value: 11 }, { value: 15 }, { value: null }]);
+  assert.equal(c.n, 3); assert.equal(c.spread, 5); assert.equal(c.agreement, 'low'); assert.equal(c.value, 11);
+  assert.equal(L.agreementLabel(1.5), 'high');
+  assert.equal(L.agreementLabel(3), 'medium');
+  assert.equal(L.consensus([{ value: 5 }]).agreement, null);
+});
+
+test('fog level and multi-signal index', () => {
+  assert.equal(L.fogLevel(45, null, null, null, null), 2);
+  assert.equal(L.fogLevel(1, 800, null, null, null), 2);
+  assert.equal(L.fogLevel(1, 20000, 10, 9, 97), 1);
+  assert.equal(L.fogLevel(1, 20000, 10, 9, 97, 25), 0, 'strong wind removes the weak signal');
+  assert.equal(L.fogLevel(1, 20000, 10, 5, 97), 0);
+  const v = { weather_code: [1], visibility: [20000], temperature_2m: [10], dew_point_2m: [9.5], relative_humidity_2m: [98], wind_speed_10m: [3], cloud_cover_low: [90] };
+  const f = L.fogIndex(v, 0);
+  assert.deepEqual(f.signals.sort(), ['calm', 'dew', 'lowcloud']);
+  assert.equal(f.score, 70);
+  assert.equal(L.fogIndex({ ...v, visibility: [500] }, 0, L.FOG_DEFAULTS, false).signals.includes('vis'), false, 'visibility ignored when disabled');
+  assert.equal(L.fogIndex({}, 0), null);
+});
+
+test('step detection on 6-hour series', () => {
+  const times = Array.from({ length: 24 }, (_, i) => `2026-01-01T${String(i).padStart(2, '0')}:00`);
+  const vals = times.map((_, i) => (i % 6 === 0 ? 1 : null));
+  assert.equal(L.stepOf(times, [vals]), 6);
+  assert.equal(L.stepHours({ times, v: { temperature_2m: times.map(() => 1) } }), 1);
+});
+
+test('previous runs parsing and verification stats', () => {
+  const pr = L.parsePreviousRuns(JSON.parse(fx('previous_runs_gfs_seamless.json')));
+  assert.ok(pr.series.temperature_2m[0] && pr.series.temperature_2m[1] && pr.series.precipitation[1]);
+  const obs = new Map(pr.times.map((t, i) => [t, pr.series.temperature_2m[0][i] - 1]));
+  const s = L.errorStats(pr.times, pr.series.temperature_2m[0], obs);
+  assert.equal(s.n, pr.times.length);
+  assert.ok(Math.abs(s.bias - 1) < 1e-9 && Math.abs(s.mae - 1) < 1e-9);
+  const r = L.rainStats(['a', 'b', 'c', 'd'], [2, 0, 2, 0], new Map([['a', 2], ['b', 2], ['c', 0], ['d', 0]]), 1);
+  assert.deepEqual([r.pod, r.far, r.brier], [0.5, 0.5, 0.5]);
+});
+
+test('model weights: inverse MSE with shrinkage and minimum sample', () => {
+  const w = L.modelWeights({ a: { n: 500, mse: 1 }, b: { n: 500, mse: 4 }, c: { n: 10, mse: 0.1 } });
+  assert.ok(w.a.w > w.b.w, 'lower error, higher weight');
+  assert.equal(w.c.enough, false);
+  assert.ok(Math.abs(w.a.w + w.b.w + w.c.w - 1) < 1e-9);
+  const few = L.modelWeights({ a: { n: 5, mse: 1 }, b: { n: 5, mse: 9 } });
+  assert.ok(Math.abs(few.a.w - 0.5) < 1e-9, 'all under minimum: equal prior');
+});
+
+test('hourly bias correction is gated by days and improvement', () => {
+  const times = [], fc = [], obs = new Map();
+  for (let d = 0; d < 20; d++) for (let h = 0; h < 24; h++) {
+    const t = new Date(Date.UTC(2026, 0, 1 + d, h)).toISOString().slice(0, 16);
+    times.push(t); const o = 10 + h / 4; obs.set(t, o); fc.push(o + (h < 12 ? 2 : -1));
+  }
+  const b = L.hourlyBiasCorrection(times, fc, obs);
+  assert.equal(b.enabled, true);
+  assert.ok(b.maeAfter < 0.01 && b.maeBefore > 1);
+  assert.ok(Math.abs(b.bias[3] - 2) < 1e-9);
+  const short = L.hourlyBiasCorrection(times.slice(0, 24 * 5), fc, obs);
+  assert.equal(short.enabled, false); assert.equal(short.reason, 'few-days');
+});
+
+test('IMS parsing: stations, nearest, 10-minute to hourly in UTC', () => {
+  const st = L.parseImsStations(JSON.parse(fx('ims_stations.json')));
+  assert.equal(st.length, 3);
+  const near = L.nearestStations(st, 32.0853, 34.7818, null, 2);
+  assert.deepEqual(near.map(s => s.name), ['TEL AVIV COAST', 'BET DAGAN']);
+  const recs = L.parseImsData(JSON.parse(fx('ims_data.json')));
+  assert.equal(recs[0].time, '2026-01-14T00:00'); // 02:00+02:00
+  assert.equal(typeof recs[0].TD, 'number');
+  const T = L.toHourly(recs, 'TD', 'instant');
+  assert.ok(T.has('2026-01-14T10:00'));
+  const P = L.toHourly([{ time: '2026-01-01T10:10', Rain: 0.2 }, { time: '2026-01-01T11:00', Rain: 0.3 }, { time: '2026-01-01T11:10', Rain: 1 }], 'Rain', 'sum');
+  assert.equal(P.get('2026-01-01T11:00'), 0.5);
+  assert.equal(P.get('2026-01-01T12:00'), 1);
+  assert.equal(L.utcKey('2026-01-01T02:00:00+02:00'), '2026-01-01T00:00');
+});
+
+test('window keys and stale detection', () => {
+  const now = new Date('2026-01-15T10:30:00Z');
+  const times = Array.from({ length: 48 }, (_, i) => new Date(Date.UTC(2026, 0, 15) + i * 3600e3).toISOString().slice(0, 16));
+  const w = L.windowKeys(times, 'UTC', 3, now);
+  assert.deepEqual(w.keys, ['2026-01-15T10:00', '2026-01-15T11:00', '2026-01-15T12:00']);
+  assert.equal(w.stale, false);
+  assert.equal(L.windowKeys(times, 'UTC', 3, new Date('2026-03-01T00:00:00Z')).stale, true);
+  assert.equal(L.nowKey('Asia/Jerusalem', now), '2026-01-15T12:00');
+});
+
+test('CSV export escapes', () => {
+  assert.equal(L.toCSV([{ a: 1, b: 'x,y' }, { a: null, b: 'q"' }]), 'a,b\n1,"x,y"\n,"q"""');
+});

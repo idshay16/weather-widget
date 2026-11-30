@@ -1,0 +1,442 @@
+// Pure logic: parsing, ensemble statistics, fog, consensus, verification.
+// No DOM access, so it runs in the browser and under `node --test`.
+// Based on Appendix B of the spec. Column-name assumptions are unverified
+// against live Open-Meteo responses (see docs/api-notes.md).
+
+export const VARS = ['precipitation_probability', 'relative_humidity_2m', 'apparent_temperature', 'dew_point_2m',
+  'temperature_2m', 'precipitation', 'weather_code', 'visibility', 'wind_speed_10m', 'wind_direction_10m',
+  'wind_gusts_10m', 'cloud_cover_low', 'cloud_cover_mid', 'cloud_cover_high', 'cloud_cover', 'pressure_msl',
+  'freezing_level_height', 'shortwave_radiation', 'snowfall', 'snow_depth', 'rain', 'cape', 'is_day'];
+
+export function num(x) {
+  if (x === undefined || x === null) return null;
+  if (typeof x === 'number') return Number.isFinite(x) ? x : null;
+  const s = String(x).trim();
+  if (s === '' || /^(nan|null|none)$/i.test(s)) return null;
+  const v = parseFloat(s);
+  return Number.isFinite(v) ? v : null;
+}
+
+// Specific names come before generic ones in VARS (cloud_cover_low before cloud_cover),
+// otherwise "low" would be read as a model name.
+export function matchVar(name) {
+  for (const v of VARS) {
+    if (name === v) return { v, rest: '' };
+    if (name.startsWith(v + '_')) return { v, rest: name.slice(v.length + 1) };
+  }
+  return null;
+}
+
+export function normTime(s) {
+  const t = String(s).trim();
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(t)) return t.slice(0, 10) + 'T' + t.slice(11, 16);
+  if (/^\d+(\.\d+)?$/.test(t)) { // Excel serial date
+    const ms = Math.round((parseFloat(t) - 25569) * 86400 / 60) * 60 * 1000;
+    return new Date(ms).toISOString().slice(0, 16);
+  }
+  return t;
+}
+
+// raw: [{name, vals}] ; defaultModel names columns that carry no model suffix
+// (single-model requests return bare variable names).
+export function buildDataset(label, meta, times, raw, defaultModel = 'default') {
+  const cols = [], ignored = [];
+  for (const r of raw) {
+    const name = r.name.replace(/\s*\([^)]*\)\s*$/, '');
+    const mv = matchVar(name);
+    if (!mv) { ignored.push(name); continue; }
+    let rest = mv.rest, member = null;
+    const m = rest.match(/(?:^|_)member(\d+)(?:_|$)/);
+    if (m) { member = m[1]; rest = rest.replace(/(?:^|_)member\d+(?:_|$)/, '_').replace(/^_|_$/g, ''); }
+    if (/^previous_day\d+$/.test(rest)) { ignored.push(name); continue; } // handled by parsePreviousRuns
+    cols.push({ v: mv.v, model: rest || defaultModel, member, vals: r.vals });
+  }
+  const kind = cols.some(c => c.member !== null) ? 'ensemble' : 'forecast';
+  return { label, kind, meta, times, cols, ignored };
+}
+
+export function parseJSONObject(o, label, defaultModel) {
+  if (Array.isArray(o)) o = o[0];
+  if (o && o.error) throw new Error('Open-Meteo החזיר שגיאה' + (o.reason ? ': ' + o.reason : ''));
+  if (!o || !o.hourly || !o.hourly.time) throw new Error('בתשובה אין נתונים שעתיים (hourly)');
+  const meta = { tz: o.timezone || 'UTC', utcOffset: o.utc_offset_seconds ?? null, latitude: o.latitude,
+    longitude: o.longitude, elevation: o.elevation, units: o.hourly_units || {} };
+  const raw = Object.keys(o.hourly).filter(k => k !== 'time').map(k => ({ name: k, vals: o.hourly[k].map(num) }));
+  return buildDataset(label, meta, o.hourly.time.map(normTime), raw, defaultModel);
+}
+
+export function parseJSONText(t, label, defaultModel) {
+  let o;
+  try { o = JSON.parse(t); } catch { throw new Error('ה-JSON לא תקין. ודא שהעתקת את כל התוכן, מהסוגר הראשון עד האחרון'); }
+  return parseJSONObject(o, label, defaultModel);
+}
+
+// Open-Meteo CSV: optional metadata lines, then a header row whose first cell is "time".
+export function parseCSV(text, label, defaultModel) {
+  const t = text.replace(/^﻿/, '').trim();
+  if (t.startsWith('{') || t.startsWith('[')) return parseJSONText(t, label, defaultModel);
+  const lines = t.split(/\r?\n/);
+  const hi = lines.findIndex(l => l.split(',')[0].trim().replace(/^"|"$/g, '') === 'time');
+  if (hi < 0) throw new Error('לא נמצאה שורת כותרת שמתחילה ב-time');
+  const meta = { tz: 'UTC' };
+  if (hi >= 2 && /latitude/.test(lines[0])) {
+    const k = lines[0].split(','), v = lines[1].split(',');
+    k.forEach((key, i) => { meta[key.trim()] = (v[i] || '').trim(); });
+    if (meta.timezone) meta.tz = meta.timezone;
+  }
+  const head = lines[hi].split(',').map(h => h.trim().replace(/^"|"$/g, ''));
+  const raw = head.slice(1).map(name => ({ name, vals: [] }));
+  const times = [];
+  for (let r = hi + 1; r < lines.length; r++) {
+    if (!lines[r].trim()) continue;
+    const cells = lines[r].split(',');
+    times.push(normTime(cells[0]));
+    raw.forEach((c, i) => c.vals.push(num(cells[i + 1])));
+  }
+  return buildDataset(label, meta, times, raw, defaultModel);
+}
+
+// Previous Runs API: columns like temperature_2m_previous_day1 (optionally with a model suffix).
+export function parsePreviousRuns(o) {
+  if (o && o.error) throw new Error('Open-Meteo החזיר שגיאה' + (o.reason ? ': ' + o.reason : ''));
+  if (!o || !o.hourly || !o.hourly.time) throw new Error('בתשובה אין נתונים שעתיים (hourly)');
+  const times = o.hourly.time.map(normTime);
+  const series = {}; // series[var][lead] = vals ; lead 0 = the run closest to the valid time
+  for (const k of Object.keys(o.hourly)) {
+    if (k === 'time') continue;
+    const mv = matchVar(k);
+    if (!mv) continue;
+    const m = mv.rest.match(/(?:^|_)previous_day(\d+)(?:_|$)/);
+    const lead = m ? +m[1] : 0;
+    (series[mv.v] ||= {})[lead] = o.hourly[k].map(num);
+  }
+  return { times, series, tz: o.timezone || 'UTC' };
+}
+
+export function ingest(state, ds) {
+  const names = new Set();
+  if (ds.kind === 'forecast') {
+    for (const col of ds.cols) {
+      let m = state.fc.get(col.model);
+      if (!m || !names.has('f' + col.model)) { m = { times: ds.times, v: {}, meta: ds.meta }; state.fc.set(col.model, m); names.add('f' + col.model); }
+      m.v[col.v] = col.vals;
+    }
+  } else {
+    for (const col of ds.cols) {
+      let m = state.en.get(col.model);
+      if (!m || !names.has('e' + col.model)) { m = { times: ds.times, members: new Map(), meta: ds.meta }; state.en.set(col.model, m); names.add('e' + col.model); }
+      const id = col.member === null ? '00' : col.member; // no memberNN suffix = control run
+      if (!m.members.has(id)) m.members.set(id, {});
+      m.members.get(id)[col.v] = col.vals;
+    }
+  }
+  return [...names].map(n => n.slice(1));
+}
+
+export function quantile(sorted, q) {
+  if (!sorted.length) return null;
+  const pos = (sorted.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+export function nowKey(tz, now = new Date()) {
+  const p = {};
+  for (const x of new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', hourCycle: 'h23' }).formatToParts(now)) p[x.type] = x.value;
+  return p.year + '-' + p.month + '-' + p.day + 'T' + p.hour + ':00';
+}
+export function addHours(key, n) { return new Date(new Date(key + ':00Z').getTime() + n * 3600e3).toISOString().slice(0, 16); }
+
+export function windowKeys(times, tz, hours, now) {
+  const start = nowKey(tz, now), end = hours === 'all' ? '9999' : addHours(start, hours);
+  const inWin = times.filter(t => t >= start && t < end);
+  return inWin.length ? { keys: inWin, stale: false } : { keys: times.slice(0, hours === 'all' ? undefined : hours), stale: true };
+}
+
+// ---------- fog ----------
+export const FOG_DEFAULTS = { spread: 1.5, rh: 95, wind: 11, lowCloud: 80, vis: 1000 };
+
+// 2 = strong signal (code 45/48 or visibility < vis), 1 = weak signal
+// (temperature close to dew point with high humidity, and light wind when wind is known), 0 = none.
+export function fogLevel(code, vis, temp, dew, rh, wind = null, th = FOG_DEFAULTS) {
+  if (code === 45 || code === 48 || (vis != null && vis < th.vis)) return 2;
+  if (temp != null && dew != null && rh != null && temp - dew <= th.spread && rh >= th.rh && (wind == null || wind <= th.wind)) return 1;
+  return 0;
+}
+
+// Multi-signal fog index for a deterministic model at hour i, 0–100. An indication, not a calibrated probability.
+export function fogIndex(v, i, th = FOG_DEFAULTS, useVis = true) {
+  const g = k => (v[k] ? v[k][i] : null);
+  const code = g('weather_code'), vis = useVis ? g('visibility') : null, t = g('temperature_2m'), d = g('dew_point_2m'),
+    rh = g('relative_humidity_2m'), w = g('wind_speed_10m'), low = g('cloud_cover_low');
+  if (code == null && vis == null && !(t != null && d != null && rh != null)) return null;
+  const signals = [];
+  if (code === 45 || code === 48) signals.push('code');
+  if (vis != null && vis < th.vis) signals.push('vis');
+  const near = t != null && d != null && t - d <= th.spread, wet = rh != null && rh >= th.rh;
+  if (near && wet) signals.push('dew');
+  if (w != null && w <= th.wind && (near || wet)) signals.push('calm');
+  if (low != null && low >= th.lowCloud && (near || wet)) signals.push('lowcloud');
+  let score = 0;
+  if (signals.includes('code') || signals.includes('vis')) score = 70;
+  if (signals.includes('dew')) score = Math.max(score, 40);
+  score += (signals.includes('calm') ? 15 : 0) + (signals.includes('lowcloud') ? 15 : 0);
+  if (!signals.includes('code') && !signals.includes('vis') && !signals.includes('dew')) score = Math.min(score, 15);
+  return { score: Math.min(100, score), signals };
+}
+
+export function ensValuesAt(model, v, i) {
+  const out = [];
+  for (const m of model.members.values()) { const a = m[v]; if (a && a[i] != null) out.push(a[i]); }
+  return out.sort((a, b) => a - b);
+}
+export function rainProbAt(model, i, thr) {
+  const vals = ensValuesAt(model, 'precipitation', i);
+  return vals.length ? 100 * vals.filter(x => x >= thr).length / vals.length : null;
+}
+// Strong signal counts 1, weak signal 0.5, so this is an indication, not a calibrated probability.
+export function ensFogAt(model, i, th = FOG_DEFAULTS, useVis = true) {
+  let n = 0, score = 0;
+  for (const m of model.members.values()) {
+    const g = v => (m[v] ? m[v][i] : null);
+    const code = g('weather_code'), vis = useVis ? g('visibility') : null, t = g('temperature_2m'), d = g('dew_point_2m'), rh = g('relative_humidity_2m');
+    if (code == null && vis == null && !(t != null && d != null && rh != null)) continue;
+    n++;
+    const lvl = fogLevel(code, vis, t, d, rh, g('wind_speed_10m'), th);
+    score += lvl === 2 ? 1 : lvl === 1 ? 0.5 : 0;
+  }
+  return n ? 100 * score / n : null;
+}
+
+// Smallest gap in hours between non-null values: 1, 3 or 6 for Open-Meteo models.
+export function stepOf(times, arrays) {
+  for (const a of arrays) {
+    if (!a) continue;
+    let prev = null, best = Infinity;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i] == null) continue;
+      const t = new Date(times[i] + ':00Z').getTime();
+      if (prev !== null && t > prev) best = Math.min(best, (t - prev) / 3600e3);
+      prev = t;
+    }
+    if (Number.isFinite(best)) return best;
+  }
+  return null;
+}
+export function stepHours(model) {
+  if (model.members) {
+    for (const m of model.members.values()) { const s = stepOf(model.times, [m.precipitation, m.temperature_2m]); if (s != null) return s; }
+    return null;
+  }
+  return stepOf(model.times, [model.v.precipitation, model.v.temperature_2m]);
+}
+
+export function ensTotals(model, idxs, thr) {
+  const totals = [];
+  let anyRain = 0;
+  for (const m of model.members.values()) {
+    const a = m.precipitation;
+    if (!a) continue;
+    let s = 0, mx = 0, seen = false;
+    for (const i of idxs) { const v = a[i]; if (v != null) { seen = true; s += v; if (v > mx) mx = v; } }
+    if (!seen) continue;
+    totals.push(s);
+    if (mx >= thr) anyRain++;
+  }
+  totals.sort((a, b) => a - b);
+  return { n: totals.length, pAny: totals.length ? 100 * anyRain / totals.length : null,
+    p10: quantile(totals, .1), p50: quantile(totals, .5), p90: quantile(totals, .9) };
+}
+
+// Probability that the window total reaches thr (members whose summed precipitation >= thr).
+export function windowProb(model, idxs, thr) {
+  let n = 0, hit = 0;
+  for (const m of model.members.values()) {
+    const a = m.precipitation;
+    if (!a) continue;
+    let s = 0, seen = false;
+    for (const i of idxs) if (a[i] != null) { s += a[i]; seen = true; }
+    if (!seen) continue;
+    n++; if (s >= thr) hit++;
+  }
+  return n ? 100 * hit / n : null;
+}
+
+// ---------- consensus ----------
+export function weightedMedian(values, weights) {
+  const pairs = values.map((v, i) => [v, weights ? weights[i] : 1]).filter(([v, w]) => v != null && w > 0).sort((a, b) => a[0] - b[0]);
+  if (!pairs.length) return null;
+  const total = pairs.reduce((s, p) => s + p[1], 0);
+  let acc = 0;
+  for (let i = 0; i < pairs.length; i++) {
+    acc += pairs[i][1];
+    if (acc > total / 2 + 1e-9) return pairs[i][0];
+    if (Math.abs(acc - total / 2) < 1e-9) return (pairs[i][0] + pairs[i + 1][0]) / 2;
+  }
+  return pairs[pairs.length - 1][0];
+}
+
+export function mean(a) { const v = a.filter(x => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; }
+
+// Agreement rule for temperature spread between sources (max − min across model values, °C).
+export const AGREEMENT_RULE = { high: 2, medium: 4 };
+export function agreementLabel(spread, rule = AGREEMENT_RULE) {
+  if (spread == null) return null;
+  return spread <= rule.high ? 'high' : spread <= rule.medium ? 'medium' : 'low';
+}
+
+// sources: [{id, value, weight}] ; returns weighted median, spread and the agreement label.
+export function consensus(sources) {
+  const vals = sources.filter(s => s.value != null);
+  if (!vals.length) return null;
+  const sorted = vals.map(s => s.value).sort((a, b) => a - b);
+  const spread = sorted[sorted.length - 1] - sorted[0];
+  return { value: weightedMedian(vals.map(s => s.value), vals.map(s => s.weight ?? 1)), min: sorted[0],
+    max: sorted[sorted.length - 1], spread, n: vals.length, agreement: vals.length >= 2 ? agreementLabel(spread) : null };
+}
+
+// ---------- verification ----------
+// fc: array aligned to times; obs: Map(time -> value)
+export function errorStats(times, fc, obs) {
+  let n = 0, sae = 0, se = 0, sb = 0;
+  for (let i = 0; i < times.length; i++) {
+    const f = fc[i], o = obs.get(times[i]);
+    if (f == null || o == null) continue;
+    const e = f - o; n++; sae += Math.abs(e); se += e * e; sb += e;
+  }
+  return n ? { n, mae: sae / n, rmse: Math.sqrt(se / n), mse: se / n, bias: sb / n } : { n: 0, mae: null, rmse: null, mse: null, bias: null };
+}
+
+// Rain verification at a threshold: hit rate (POD), false alarm ratio and Brier score
+// treating the deterministic forecast as probability 0 or 1.
+export function rainStats(times, fc, obs, thr) {
+  let n = 0, hits = 0, misses = 0, fa = 0, brier = 0;
+  for (let i = 0; i < times.length; i++) {
+    const f = fc[i], o = obs.get(times[i]);
+    if (f == null || o == null) continue;
+    const fy = f >= thr, oy = o >= thr;
+    n++; brier += ((fy ? 1 : 0) - (oy ? 1 : 0)) ** 2;
+    if (fy && oy) hits++; else if (!fy && oy) misses++; else if (fy && !oy) fa++;
+  }
+  return n ? { n, pod: hits + misses ? hits / (hits + misses) : null, far: hits + fa ? fa / (hits + fa) : null, brier: brier / n } : { n: 0 };
+}
+
+// Weight per model ∝ 1/MSE, shrunk toward an equal prior: w = (n/(n+k))·w_data + (k/(n+k))·w_prior.
+// Models under minN pairs keep the prior. Returns normalized weights.
+export function modelWeights(stats, { k = 48, minN = 72 } = {}) {
+  const ids = Object.keys(stats);
+  if (!ids.length) return {};
+  const prior = 1 / ids.length;
+  const inv = {};
+  let invSum = 0;
+  for (const id of ids) { const s = stats[id]; if (s && s.n >= minN && s.mse > 0) { inv[id] = 1 / s.mse; invSum += inv[id]; } }
+  const out = {};
+  let total = 0;
+  for (const id of ids) {
+    const s = stats[id];
+    if (!inv[id]) { out[id] = { w: prior, enough: false, n: s ? s.n : 0 }; total += prior; continue; }
+    const wData = inv[id] / invSum * (Object.keys(inv).length / ids.length);
+    const a = s.n / (s.n + k);
+    out[id] = { w: a * wData + (1 - a) * prior, enough: true, n: s.n };
+    total += out[id].w;
+  }
+  for (const id of ids) out[id].w /= total;
+  return out;
+}
+
+function hourOf(t) { return +t.slice(11, 13); }
+
+// Additive bias by hour of day, fit on the first part of the window and tested on the last part.
+// Enabled only with >= minDays of paired data and only if it lowers MAE on the test part.
+export function hourlyBiasCorrection(times, fc, obs, { minDays = 14, trainFrac = 2 / 3 } = {}) {
+  const idx = [];
+  for (let i = 0; i < times.length; i++) if (fc[i] != null && obs.get(times[i]) != null) idx.push(i);
+  const days = new Set(idx.map(i => times[i].slice(0, 10))).size;
+  if (days < minDays) return { enabled: false, reason: 'few-days', days };
+  const cut = Math.floor(idx.length * trainFrac);
+  const train = idx.slice(0, cut), test = idx.slice(cut);
+  const sum = new Array(24).fill(0), cnt = new Array(24).fill(0);
+  for (const i of train) { const h = hourOf(times[i]); sum[h] += fc[i] - obs.get(times[i]); cnt[h]++; }
+  const bias = sum.map((s, h) => (cnt[h] ? s / cnt[h] : 0));
+  let before = 0, after = 0;
+  for (const i of test) { const o = obs.get(times[i]); before += Math.abs(fc[i] - o); after += Math.abs(fc[i] - bias[hourOf(times[i])] - o); }
+  before /= test.length || 1; after /= test.length || 1;
+  // refit on all pairs for use going forward
+  const sumA = new Array(24).fill(0), cntA = new Array(24).fill(0);
+  for (const i of idx) { const h = hourOf(times[i]); sumA[h] += fc[i] - obs.get(times[i]); cntA[h]++; }
+  const biasAll = sumA.map((s, h) => (cntA[h] ? s / cntA[h] : 0));
+  return { enabled: after < before, days, maeBefore: before, maeAfter: after, bias: biasAll, reason: after < before ? 'improves' : 'no-gain' };
+}
+
+// ---------- stations ----------
+export function haversineKm(lat1, lon1, lat2, lon2) {
+  const R = 6371, toR = Math.PI / 180;
+  const dLat = (lat2 - lat1) * toR, dLon = (lon2 - lon1) * toR;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * toR) * Math.cos(lat2 * toR) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+}
+
+// Rank by distance plus an elevation penalty (100 m height difference counts as 10 km).
+export function nearestStations(stations, lat, lon, elev = null, n = 3) {
+  return stations
+    .filter(s => s.lat != null && s.lon != null)
+    .map(s => {
+      const km = haversineKm(lat, lon, s.lat, s.lon);
+      const dz = elev != null && s.elev != null ? Math.abs(elev - s.elev) : null;
+      return { ...s, km, dz, score: km + (dz != null ? dz / 10 : 0) };
+    })
+    .sort((a, b) => a.score - b.score)
+    .slice(0, n);
+}
+
+// IMS 10-minute records (time = end of interval, UTC key) -> hourly keys matching Open-Meteo:
+// 'instant' averages records within ±30 min of the hour (Open-Meteo temperature is instantaneous);
+// 'sum' adds records in the hour ending at the key (Open-Meteo precipitation is the preceding-hour sum).
+export function toHourly(records, channel, how = 'instant') {
+  const acc = new Map();
+  for (const r of records) {
+    const v = r[channel];
+    if (v == null) continue;
+    const t = Date.parse(r.time + ':00Z');
+    if (!Number.isFinite(t)) continue;
+    const h = how === 'sum' ? Math.ceil(t / 3600e3) * 3600e3 : Math.round(t / 3600e3) * 3600e3;
+    const k = new Date(h).toISOString().slice(0, 16);
+    const a = acc.get(k) || { s: 0, n: 0 };
+    a.s += v; a.n++;
+    acc.set(k, a);
+  }
+  const out = new Map();
+  for (const [k, a] of acc) out.set(k, how === 'sum' ? a.s : a.s / a.n);
+  return out;
+}
+
+// Datetime with an offset -> UTC key "YYYY-MM-DDTHH:MM". Without an offset the value is kept as is.
+export function utcKey(s) {
+  const str = String(s || '').trim();
+  if (/(Z|[+-]\d{2}:?\d{2})$/.test(str)) { const t = Date.parse(str); if (Number.isFinite(t)) return new Date(t).toISOString().slice(0, 16); }
+  return str.slice(0, 16);
+}
+
+// IMS Envista payload: {data:[{datetime, channels:[{name, value, valid, status}]}]} (structure unverified).
+export function parseImsData(o) {
+  const rows = (o && Array.isArray(o.data)) ? o.data : [];
+  return rows.map(r => {
+    const rec = { time: utcKey(r.datetime) };
+    for (const c of r.channels || []) if (c.valid !== false && c.status !== 2) rec[c.name] = num(c.value);
+    return rec;
+  }).filter(r => r.time);
+}
+
+export function parseImsStations(list) {
+  return (Array.isArray(list) ? list : []).filter(s => s.active !== false).map(s => ({
+    id: s.stationId ?? s.id, name: s.name, lat: num(s.location?.latitude), lon: num(s.location?.longitude),
+    elev: num(s.location?.altitude ?? s.altitude), channels: (s.monitors || []).map(m => m.name),
+  }));
+}
+
+// ---------- export ----------
+export function toCSV(rows) {
+  if (!rows.length) return '';
+  const cols = Object.keys(rows[0]);
+  const esc = v => (v == null ? '' : /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v));
+  return [cols.join(','), ...rows.map(r => cols.map(c => esc(r[c])).join(','))].join('\n');
+}
