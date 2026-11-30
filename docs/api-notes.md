@@ -125,3 +125,14 @@ There is no token, so only the 401 response is verified. Assumed structure:
   overlapped almost completely over 2 h (rain developing in place), and the app reported "barely moving". The
   ECMWF 700 hPa wind there was ~15 km/h from the south, so a slow northward drift is plausible. This was not
   verified on a fast-moving real system.
+- History: the free tier serves only the frames listed by `weather-maps.json` (the last 2 h). The legacy
+  timestamp tile path (`/v2/radar/{unix time}/...`) returns **410 Gone** even for 30 minutes ago (checked 2026-11-30),
+  so earlier days cannot be shown.
+
+## Basemap (not verified live)
+
+OpenStreetMap standard tiles (`https://tile.openstreetmap.org/{z}/{x}/{y}.png`) under the radar, drawn greyscale
+(inverted in dark mode). Chosen because they show Hebrew names inside Israel. They are requested with the page origin as
+Referer, as the OSM tile usage policy asks, and the attribution is shown on the map. The host could not be reached from
+the build environment (not on its allowlist), so only mocked tiles were tested; the layout, pan and zoom were checked
+in a phone-size browser.

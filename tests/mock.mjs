@@ -158,3 +158,9 @@ export function rainviewer(urlStr, { lat, lon, kmh = 40, frames = 13 } = {}) {
   });
   return { status: 200, type: 'image/png', body: png };
 }
+
+// Basemap stand-in: light land with a grid, so tile placement is visible in screenshots.
+let osmPng = null;
+export function osmTile() {
+  return osmPng ||= pngRGBA(256, 256, (x, y) => (x % 64 === 0 || y % 64 === 0 ? [180, 186, 196, 255] : [236, 238, 232, 255]));
+}

@@ -219,17 +219,25 @@ details.tbl > summary::before { content: ""; width: 6px; height: 6px; border-inl
 details.tbl[open] > summary::before { transform: rotate(-135deg); }
 
 /* ---------- radar ---------- */
-:root { --rv-bg: #e9ebee; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --rv-bg: #202326; } }
-:root[data-theme="dark"] { --rv-bg: #202326; }
+:root { --rv-bg: #e9ebee; --chip: rgba(255, 255, 255, 0.92); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --rv-bg: #202326; --chip: rgba(30, 30, 30, 0.9); } }
+:root[data-theme="dark"] { --rv-bg: #202326; --chip: rgba(30, 30, 30, 0.9); }
 #tab-radar .rv-summary { margin-top: 20px; min-height: 56px; }
 .rv-summary p { margin: 0 0 4px; color: var(--text-2); }
 .rv-summary .rv-big { font-size: 18px; line-height: 26px; color: var(--text); }
 .rv-summary b { font-weight: 500; color: var(--text); }
-.rv-plot { position: relative; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--rv-bg); min-height: 120px; }
-.rv-canvas { display: block; }
-.rv-plot .rv-msg { position: absolute; inset-inline: 12px; top: 12px; margin: 0; }
+.rv-plot { position: relative; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--rv-bg); min-height: 320px; }
+.rv-canvas { display: block; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; }
+.rv-canvas:active { cursor: grabbing; }
+.rv-time-chip { position: absolute; top: 8px; inset-inline-start: 8px; background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 13px; line-height: 20px; color: var(--text); pointer-events: none; }
+.rv-time-chip .rv-time { color: var(--text); }
+.rv-tools { position: absolute; top: 8px; inset-inline-end: 8px; display: grid; gap: 6px; }
+.rv-tool { width: 44px; height: 44px; border-radius: 8px; border: 1px solid var(--line-2); background: var(--chip); color: var(--text); font: 500 20px/1 var(--font); cursor: pointer; display: grid; place-items: center; padding: 0; }
+.rv-tool:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.rv-home { width: 14px; height: 14px; border: 2px solid currentColor; border-radius: 50%; position: relative; }
+.rv-home::after { content: ""; position: absolute; inset: 3px; background: currentColor; border-radius: 50%; }
+.rv-attr { position: absolute; bottom: 0; inset-inline-start: 0; background: var(--chip); font-size: 11px; line-height: 16px; padding: 2px 6px; border-start-end-radius: 6px; color: var(--muted); direction: ltr; }
+.rv-attr a { color: var(--text-2); }
+.rv-plot .rv-msg { position: absolute; inset-inline: 60px; top: 44px; margin: 0; }
 .rv-controls { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
 .rv-slider { flex: 1; min-width: 0; min-height: 44px; padding: 0; border: 0; background: none; accent-color: var(--accent); direction: ltr; }
-.rv-time { white-space: nowrap; }
-.rv-reload { margin-top: 8px; }
