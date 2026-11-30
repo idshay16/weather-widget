@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/logic.test.mjs tests/location.test.mjs tests/real.test.mjs",
+    "test": "node --test tests/logic.test.mjs tests/location.test.mjs tests/real.test.mjs tests/version.test.mjs",
     "test:e2e": "node --test tests/e2e.test.mjs",
     "fixtures": "node tests/make-fixtures.mjs"
   }

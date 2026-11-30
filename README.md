@@ -28,6 +28,8 @@ npm test            # בדיקות יחידה (Node 20+)
 npm run test:e2e    # בדיקת דפדפן בגודל טלפון מול mock (Playwright)
 ```
 
+לפני כל קומיט: `node tools/bump-version.mjs`, כדי שדפדפנים יטענו את הקבצים החדשים ולא גרסה שמורה.
+
 `docs/api-notes.md` מתעד מה אומת מול ה-API ומה לא. `fixtures/real/` מכיל תשובות אמיתיות, ושאר ה-fixtures סינתטיים. כולם בנקודה ניטרלית.
 
 ## שיוך

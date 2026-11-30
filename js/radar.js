@@ -2,7 +2,7 @@
 // with an external basemap (CARTO, falling back to OpenStreetMap if CARTO tiles fail), distance rings around the point,
 // animation, and an estimate of where the rain is moving.
 // What leaves the browser: tile coordinates of the area on screen (map and radar services), never the point itself.
-import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js';
+import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202611300742';
 
 const MAPS_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const DEFAULT_Z = 7;
