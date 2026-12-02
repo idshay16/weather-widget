@@ -82,7 +82,7 @@ test('one field: paste a location and the forecast loads', async () => {
   assert.match(sum, /גשם חלש מאוד במודלים\s*\d+%\s*לא נספר כגשם/, 'model drizzle shown apart from rain');
   assert.match(sum, /גשם(\s*לא צפוי ב-24 השעות הקרובות| ב-24 השעות הקרובות)/, 'one rain row when dry, two when wet');
   assert.ok(!/משקל שווה|משוקלל לפי דיוק/.test(sum), 'no technical weighting line in the summary');
-  assert.match(sum, /ערפל ב\S+ הקרובים\s*(צפוי ערפל|ייתכן ערפל)/, 'mock has fog every morning: a yes/maybe with hours');
+  assert.match(sum, /ערפל, עד סוף התחזית\s*(צפוי ערפל|ייתכן ערפל)/, 'fog windows over the whole forecast, not just the chart range');
   const wins = await p.$$eval('#tab-summary .facts .fog-win', els => els.map(e => e.textContent));
   const mornings = await p.evaluate(() => [...document.querySelectorAll('#tab-summary [data-win]')].find(b => b.getAttribute('aria-pressed') === 'true')?.dataset.win);
   assert.ok(wins.length >= 1 && wins.every(w => /\d\d:\d\d–(\S+ )?\d\d:\d\d|\d\d:\d\d/.test(w)), 'every fog window listed with its hours: ' + wins.join(' | '));
