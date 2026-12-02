@@ -27,7 +27,7 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function page({ blockOsm = false, geo = null } = {}) {
+async function page({ blockOsm = false, geo = null, radarDry = false } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'he-IL', isMobile: true, hasTouch: true,
     ...(geo ? { geolocation: geo, permissions: ['geolocation'] } : {}) });
   const calls = [];
@@ -39,7 +39,7 @@ async function page({ blockOsm = false, geo = null } = {}) {
   });
   await ctx.route(/rainviewer\.com/, async route => {
     calls.push(route.request().url());
-    const r = rainviewer(route.request().url(), { lat: NEUTRAL.lat, lon: NEUTRAL.lon, kmh: 40 });
+    const r = rainviewer(route.request().url(), { lat: NEUTRAL.lat, lon: NEUTRAL.lon, kmh: 40, dry: radarDry });
     await route.fulfill({ status: r.status, contentType: r.type, headers: { 'Access-Control-Allow-Origin': '*' }, body: r.body });
   });
   await ctx.route(/tile\.openstreetmap\.(org|fr)|basemaps\.cartocdn\.com/, async route => {
@@ -79,6 +79,7 @@ test('one field: paste a location and the forecast loads', async () => {
   const sum = await p.textContent('#tab-summary');
   assert.match(sum, /הסכמה/);
   assert.match(sum, /מרגיש כמו\s*\d+(\.\d)?°/, 'feels-like shown');
+  assert.match(sum, /גשם חלש מאוד במודלים\s*\d+%\s*לא נספר כגשם/, 'model drizzle shown apart from rain');
   assert.match(sum, /גשם(\s*לא צפוי ב-24 השעות הקרובות| ב-24 השעות הקרובות)/, 'one rain row when dry, two when wet');
   assert.ok(!/משקל שווה|משוקלל לפי דיוק/.test(sum), 'no technical weighting line in the summary');
   assert.match(sum, /ערפל ב-24 השעות הקרובות\s*(אפשרי|סביר)/, 'mock has fog every morning');
@@ -236,4 +237,19 @@ test('radar: the map locate button sets the radar point', async () => {
   assert.equal(await p.inputValue('#loc-input'), '', 'forecast untouched');
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+test('forecast uses the radar now: rain on its way vs no rain (light model rain counts as fog)', async () => {
+  for (const radarDry of [false, true]) {
+    const { p, ctx, errors } = await page({ radarDry });
+    await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+    await p.click('#loc-form button[type="submit"]');
+    await done(p);
+    await p.waitForFunction(() => document.querySelector('#tab-summary .radar-note'), null, { timeout: 30000 });
+    const note = await p.textContent('#tab-summary .radar-note');
+    if (radarDry) assert.match(note, /אין גשם בדרך כרגע/, note);
+    else assert.match(note, /גשם בדרך|יש גשם מעל הנקודה/, note);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
 });

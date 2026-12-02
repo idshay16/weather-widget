@@ -5,8 +5,8 @@
 // until the user picks one. With a point: distance rings, nearest rain, motion measured from the radar frames, and the
 // wind at cloud level (700 hPa) from Open-Meteo for that point, as a second estimate of where rain will move.
 // What leaves the browser: map/radar tile coordinates of the area on screen; the point only to Open-Meteo for the wind.
-import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, compassHe, dropPersistent } from './logic.js?v=202612020553';
-import { request, buildUrl } from './api.js?v=202612020553';
+import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, nearestEchoInSector, compassHe, dropPersistent } from './logic.js?v=202612021112';
+import { request, buildUrl } from './api.js?v=202612021112';
 
 const MAPS_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const POINT_Z = 7, WORLD = { center: [30, 20], z: 3 };
@@ -169,7 +169,8 @@ async function computeMotion(p) {
   const grids = dropPersistent(raw), last = grids.length - 1, shifts = [];
   for (const end of [last, last - 3, last - 6]) if (end - 6 >= 0 && grids[end] && grids[end - 6]) shifts.push(bestShift(grids[end - 6], grids[end], RMAX));
   const g = raw[last];
-  return { motion: motionFrom(shifts, cell * kmpp, 60), near: g && g.n ? nearestEcho(g, g.gw / 2, g.gh / 2) : null, cellKm: cell * kmpp, ok: comps.some(c => c.ok) };
+  return { motion: motionFrom(shifts, cell * kmpp, 60), near: g && g.n ? nearestEcho(g, g.gw / 2, g.gh / 2) : null, cellKm: cell * kmpp, ok: comps.some(c => c.ok),
+    lastFiltered: grids[last] }; // persistent echoes removed: in fog and inversions they are mostly clutter
 }
 
 // Wind at 700 hPa (~3 km, the level that steers rain) for the point, now. One light Open-Meteo request.
@@ -319,6 +320,22 @@ export function showRadar(panel, forecastLoc, helpBtn = '') {
   const stale = Date.now() - R.fetchedAt > 5 * 60e3;
   if (!R.layers.length || stale) loadFrames(stale);
   else { summary(); drawOverlay(); }
+}
+
+// Radar "now" at the forecast point, for the forecast's next hours: rain overhead, nearest rain in the sector it comes
+// from, and how fast it moves (radar motion, else the 700 hPa wind, else a typical 30 km/h). Uses clutter-filtered echoes.
+export async function radarEvidenceAt(p) {
+  await fetchFrames(false);
+  if (!R.frames?.length) return null;
+  const [res, wind] = await Promise.all([computeMotion(p), fetchWind(p).catch(() => null)]);
+  if (!res.ok || !res.lastFiltered) return null;
+  const g = res.lastFiltered, cx = g.gw / 2, cy = g.gh / 2;
+  const moving = res.motion && res.motion.kmh >= 5 ? { toward: res.motion.bearing, kmh: res.motion.kmh, src: 'radar' }
+    : wind && wind.kmh >= 5 ? { toward: wind.toward, kmh: wind.kmh, src: 'wind' } : { toward: null, kmh: 30, src: 'typical' };
+  const over = g.n ? nearestEcho(g, cx, cy) : null;
+  const up = g.n ? (moving.toward != null ? nearestEchoInSector(g, cx, cy, (moving.toward + 180) % 360, 60) : over) : null;
+  return { overheadKm: over ? over.d * res.cellKm : null, upwindKm: up ? up.d * res.cellKm : null, speedKmh: moving.kmh,
+    toward: moving.toward, src: moving.src, frameTime: R.frames[R.frames.length - 1].time };
 }
 
 export function resetRadar() { stop(); }

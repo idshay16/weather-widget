@@ -180,3 +180,13 @@ from the frames, and fetches the 700 hPa wind for the point from Open-Meteo (`wi
 `wind_direction_700hPa`, one day, default model; one light request). The arrow is the radar motion when ≥ 5 km/h,
 otherwise the cloud-level wind (dashed) when ≥ 10 km/h. Loading is wrapped so a failed step shows a message and a retry
 instead of leaving the tab stuck.
+
+## Fog the models draw as rain (2026-12-02)
+
+User report: fog for hours, no rain and no drizzle, while the site showed 80–90% rain (models: steady 0.3–0.5 mm/h).
+- Each member/model hour is classed `none` / `drizzle` (model codes 51–57, or < 0.3 mm/h in saturated calm air) /
+  `rain`; rain probabilities and window totals count only `rain`. Drizzle adds a fog signal.
+- Radar "now" at the forecast point (`radarEvidenceAt`, clutter-filtered echoes): rain overhead, nearest rain in the
+  sector it comes from (radar motion, else 700 hPa wind, else 30 km/h). `radarWeight` = 1 for 2 h, fading to 0 at 6 h,
+  and 0 once upwind rain could arrive or when it rains overhead. In that window, very light model precipitation
+  (< 0.5 mm/h) counts toward rain only by (1 − weight), and toward fog by weight when RH ≥ 90%.

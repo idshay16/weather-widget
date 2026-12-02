@@ -665,6 +665,7 @@ export function fogFeatures(v, i, useVis = true) {
   if (dd != null && i >= 3 && v.temperature_2m?.[i - 3] != null && v.dew_point_2m?.[i - 3] != null) trend = (v.temperature_2m[i - 3] - v.dew_point_2m[i - 3]) - dd;
   return {
     dd, rh, wind: w, direct: code === 45 || code === 48 || (vis != null && vis < 1000),
+    drizzle: classifyPrecip(g('precipitation'), code, dd, rh, w) === 'drizzle',
     inversion: t925 != null ? t925 - t : null,
     fsi: t850 != null && td != null ? 4 * t - 2 * (t850 + td) + (w850 != null ? w850 / 1.852 : 0) : null,
     clearNight: night && mid != null && high != null ? (mid + high) / 2 < 30 : null,
@@ -687,8 +688,9 @@ export function fogProb(f) {
     wet: f.rain24 != null && f.rain24 >= 1 ? 1 : 0,
     trend: f.trend != null ? Math.max(-1, Math.min(1, f.trend / 2)) : 0,
     direct: f.direct ? 1 : 0,
+    drizzle: f.drizzle ? 1 : 0,
   };
-  const z = -6 + 3 * parts.sat + 1.5 * parts.humid + 1.2 * parts.calm + 1 * parts.inversion + 1 * parts.fsi
+  const z = -6 + 1.5 * parts.drizzle + 3 * parts.sat + 1.5 * parts.humid + 1.2 * parts.calm + 1 * parts.inversion + 1 * parts.fsi
     + 0.8 * parts.cooling + 0.5 * parts.wet + 0.5 * parts.trend + 4.5 * parts.direct;
   return { p: 100 / (1 + Math.exp(-z)), parts };
 }
@@ -708,5 +710,57 @@ export function memberFog(m, i, th = FOG_DEFAULTS) {
   const code = g('weather_code'), vis = g('visibility'), t = g('temperature_2m'), td = g('dew_point_2m'), rh = g('relative_humidity_2m'), w = g('wind_speed_10m');
   if (code == null && vis == null && t == null) return null;
   if (code === 45 || code === 48 || (vis != null && vis < 1000)) return 1;
+  if (classifyPrecip(g('precipitation'), code, t != null && td != null ? t - td : null, rh, w) === 'drizzle') return 1;
   return t != null && td != null && rh != null && t - td <= th.spread && rh >= th.rh && (w == null || w <= th.wind) ? 1 : 0;
+}
+
+
+// ---------- drizzle vs rain ----------
+// Models turn fog and low stratus into light, steady "precipitation". Counting it as rain gives 80–90% rain chances on
+// a foggy, dry day (seen 2026-12-02). One hour of one model or member is classed as:
+//   'none' (< 0.1 mm), 'drizzle' (the model's own drizzle codes 51–57, or light precipitation < 0.3 mm/h in saturated,
+//   calm air: dew-point depression ≤ 1.5° and RH ≥ 95%, wind ≤ 15 km/h), otherwise 'rain'.
+export function classifyPrecip(p, code, dd, rh, wind) {
+  if (p == null) return null;
+  if (p < 0.1) return 'none';
+  if (code != null && code >= 51 && code <= 57) return 'drizzle';
+  const saturatedCalm = dd != null && dd <= 1.5 && rh != null && rh >= 95 && (wind == null || wind <= 15);
+  if (p < 0.3 && saturatedCalm) return 'drizzle';
+  return 'rain';
+}
+
+// Class of every hour of a member (arrays of precipitation, weather_code, temperature, dew point, humidity, wind).
+export function precipClasses(m) {
+  const p = m.precipitation;
+  if (!p) return null;
+  return p.map((v, i) => {
+    const t = m.temperature_2m?.[i], td = m.dew_point_2m?.[i];
+    return classifyPrecip(v, m.weather_code?.[i] ?? null, t != null && td != null ? t - td : null, m.relative_humidity_2m?.[i] ?? null, m.wind_speed_10m?.[i] ?? null);
+  });
+}
+
+// ---------- radar evidence for the next hours ----------
+// Nearest echo within ±halfWidth° of a bearing (the direction rain comes from), in cells.
+export function nearestEchoInSector(g, cx, cy, bearing, halfWidth = 60) {
+  let best = null;
+  for (let i = 0; i < g.grid.length; i++) {
+    if (!g.grid[i]) continue;
+    const x = i % g.gw, y = (i / g.gw) | 0, d = Math.hypot(x - cx, y - cy);
+    const b = (Math.atan2(x - cx, -(y - cy)) * 180 / Math.PI + 360) % 360;
+    const diff = Math.abs(((b - bearing + 540) % 360) - 180);
+    if (diff <= halfWidth && (!best || d < best.d)) best = { d, bearing: b };
+  }
+  return best;
+}
+
+// How much the radar "now" can overrule the models at a given number of hours ahead (0–1).
+// Rain overhead now: 0 (do not touch). Otherwise full weight for 2 h, fading to 0 at 6 h, and 0 from the time
+// rain coming from upwind could arrive (distance / speed). ev = { overheadKm, upwindKm, speedKmh } (nulls allowed).
+export function radarWeight(ev, hoursAhead) {
+  if (!ev || hoursAhead < 0) return 0;
+  if (ev.overheadKm != null && ev.overheadKm <= 10) return 0;
+  const eta = ev.upwindKm != null && ev.speedKmh > 0 ? ev.upwindKm / ev.speedKmh : Infinity;
+  if (hoursAhead >= eta) return 0;
+  const fade = hoursAhead <= 2 ? 1 : hoursAhead >= 6 ? 0 : (6 - hoursAhead) / 4;
+  return Math.max(0, Math.min(1, fade));
 }

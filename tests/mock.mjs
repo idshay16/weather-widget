@@ -29,8 +29,8 @@ function synth(times, { offset = 0, seed = 1, step = 1, fog = true } = {}) {
     o.relative_humidity_2m.push(on ? (foggy ? 98 : 65) : null);
     { const stepStart = i - (i % step), sh = +times[stepStart].slice(11, 13), sd = Math.floor(stepStart / 24);
       const stepRain = sd === 2 && sh >= 10 && sh <= 14 ? 0.4 + 2 * ((stepStart * 7919) % 100) / 100 : 0;
-      o.precipitation.push(+stepRain.toFixed(2)); }
-    o.weather_code.push(on ? (foggy && h === 5 ? 45 : rain ? 61 : 1) : null);
+      o.precipitation.push(+(stepRain || (foggy ? 0.15 : 0)).toFixed(2)); }
+    o.weather_code.push(on ? (foggy && h === 5 ? 45 : foggy ? 51 : rain ? 61 : 1) : null); // fog comes with model drizzle (51)
     o.visibility.push(on ? (foggy ? 600 : 24000) : null);
     o.wind_speed_10m.push(on ? (foggy ? 4 : 14) : null);
     o.cloud_cover_low.push(on ? (foggy ? 95 : 10) : null);
@@ -142,7 +142,7 @@ export function pngRGBA(w, h, px) { // px(x, y) -> [r, g, b, a]
 }
 
 // Blob starts 60 km west of the point and moves east at `kmh`; frame i is 10*i minutes old→new.
-export function rainviewer(urlStr, { lat, lon, kmh = 40, frames = 13 } = {}) {
+export function rainviewer(urlStr, { lat, lon, kmh = 40, frames = 13, dry = false } = {}) {
   const u = new URL(urlStr);
   const now = Math.floor(Date.now() / 600e3) * 600;
   if (u.host === 'api.rainviewer.com') {
@@ -158,7 +158,7 @@ export function rainviewer(urlStr, { lat, lon, kmh = 40, frames = 13 } = {}) {
   const png = pngRGBA(256, 256, (x, y) => {
     if (coverage) return [0, 0, 0, 0];
     const gx = tx * 256 + x, gy = ty * 256 + y;
-    return (gx - bx) ** 2 + (gy - by) ** 2 <= r * r ? [40, 120, 220, 220] : [0, 0, 0, 0];
+    return !dry && (gx - bx) ** 2 + (gy - by) ** 2 <= r * r ? [40, 120, 220, 220] : [0, 0, 0, 0];
   });
   return { status: 200, type: 'image/png', body: png };
 }

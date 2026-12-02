@@ -288,3 +288,37 @@ test('ensemble member fog rule', () => {
   assert.equal(L.memberFog(m, 1), 1, 'fog code');
   assert.equal(L.memberFog({ temperature_2m: [10], dew_point_2m: [5], relative_humidity_2m: [70] }, 0), 0);
 });
+
+test('drizzle vs rain', () => {
+  assert.equal(L.classifyPrecip(0.05, 61, 3, 80, 10), 'none');
+  assert.equal(L.classifyPrecip(0.4, 53, 3, 80, 10), 'drizzle', 'model drizzle code');
+  assert.equal(L.classifyPrecip(0.2, 61, 0.5, 98, 5), 'drizzle', 'light precipitation in saturated calm air (fog)');
+  assert.equal(L.classifyPrecip(0.2, 61, 4, 80, 10), 'rain', 'light rain in unsaturated air');
+  assert.equal(L.classifyPrecip(1.5, 63, 0.5, 98, 5), 'rain', 'heavier precipitation is rain even when saturated');
+  assert.equal(L.classifyPrecip(0.2, null, 0.5, 98, 30), 'rain', 'windy: not fog drizzle');
+  assert.deepEqual(L.precipClasses({ precipitation: [0, 0.2, 2], weather_code: [1, 51, 63] }), ['none', 'drizzle', 'rain']);
+});
+
+test('fog drizzle raises the fog probability and counts for ensemble members', () => {
+  const H = 6, arr = x => Array(H).fill(x);
+  const base = { temperature_2m: arr(10), dew_point_2m: arr(9.5), relative_humidity_2m: arr(97), wind_speed_10m: arr(5), weather_code: arr(3), precipitation: arr(0) };
+  const dry = L.fogProb(L.fogFeatures(base, 5)).p, wet = L.fogProb(L.fogFeatures({ ...base, precipitation: arr(0.2), weather_code: arr(51) }, 5)).p;
+  assert.ok(wet > dry + 15, `drizzle ${wet} vs none ${dry}`);
+  assert.equal(L.memberFog({ ...base, dew_point_2m: arr(5), relative_humidity_2m: arr(75), precipitation: arr(0.2), weather_code: arr(51) }, 0), 1);
+});
+
+test('radar evidence: upwind sector and weight over the next hours', () => {
+  const W = 120, H = 120;
+  const g = L.echoGrid(blob(W, H, 30, 60, 6), W, H, 3); // echo west of the centre
+  assert.ok(L.nearestEchoInSector(g, 20, 20, 270, 60), 'west sector sees it');
+  assert.equal(L.nearestEchoInSector(g, 20, 20, 90, 60), null, 'east sector does not');
+  const dry = { overheadKm: null, upwindKm: null, speedKmh: 30 };
+  assert.equal(L.radarWeight(dry, 1), 1);
+  assert.equal(L.radarWeight(dry, 4), 0.5);
+  assert.equal(L.radarWeight(dry, 7), 0);
+  const coming = { overheadKm: 40, upwindKm: 60, speedKmh: 30 }; // arrives in 2 h
+  assert.equal(L.radarWeight(coming, 1), 1);
+  assert.equal(L.radarWeight(coming, 2.5), 0, 'after the rain could arrive');
+  assert.equal(L.radarWeight({ overheadKm: 3 }, 1), 0, 'raining now: radar does not overrule');
+  assert.equal(L.radarWeight(null, 1), 0);
+});
