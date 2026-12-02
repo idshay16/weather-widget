@@ -170,3 +170,13 @@ literature's qualitative guidance so that a saturated calm clear night under an 
 late and clear it early). Ensembles add the weighted share of members saturating with light wind (or code 45/48).
 Shown value = 60% models + 40% ensemble. Not verified against fog observations (no airport near the user's points).
 The 925/850 hPa variables add three variables to each deterministic request.
+
+## Radar as its own feature (2026-12-02)
+
+The radar tab works with no location: map, frames and animation load on their own. It keeps its own point, set by the
+map's locate button (browser geolocation) or a long press (Leaflet `contextmenu`); the forecast location only seeds it
+until the user picks one, and the radar never changes the forecast. With a point it computes nearest rain and motion
+from the frames, and fetches the 700 hPa wind for the point from Open-Meteo (`wind_speed_700hPa`,
+`wind_direction_700hPa`, one day, default model; one light request). The arrow is the radar motion when ≥ 5 km/h,
+otherwise the cloud-level wind (dashed) when ≥ 10 km/h. Loading is wrapped so a failed step shows a message and a retry
+instead of leaving the tab stuck.

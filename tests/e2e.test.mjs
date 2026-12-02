@@ -27,8 +27,9 @@ before(async () => {
 });
 after(async () => { await browser?.close(); server?.close(); });
 
-async function page({ blockOsm = false } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'he-IL', isMobile: true, hasTouch: true });
+async function page({ blockOsm = false, geo = null } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, locale: 'he-IL', isMobile: true, hasTouch: true,
+    ...(geo ? { geolocation: geo, permissions: ['geolocation'] } : {}) });
   const calls = [];
   await ctx.route(/open-meteo\.com/, async route => {
     const req = route.request();
@@ -198,6 +199,41 @@ test('range buttons only offer what the fetched data covers', async () => {
   assert.ok(labels.length >= 1 && labels.every(h => h <= maxHours + 1), `offered ${labels} with ~${Math.round(maxHours)} h of data`);
   assert.ok(!labels.includes(168), 'no week with 3 days fetched');
   assert.ok(avail > 0);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('radar works on its own: no forecast location, point from a long press, forecast untouched', async () => {
+  const { p, ctx, errors, calls } = await page();
+  await p.click('[aria-controls="tab-radar"]');
+  await p.waitForFunction(() => document.querySelectorAll('#tab-radar .leaflet-tile-loaded').length > 4, null, { timeout: 15000 });
+  assert.ok(calls.some(u => /tilecache\.rainviewer\.com\/v2\/radar\/f12\//.test(u)), 'radar frames load with no location');
+  assert.match(await p.textContent('#tab-radar .rv-summary'), /לחיצה ארוכה/);
+  // long press = contextmenu in Leaflet; at the default world view, press where the neutral point is
+  await p.evaluate(({ lat, lon }) => {
+    return import('/js/radar.js?v=' + new URL(document.querySelector('script[type=module]').src).searchParams.get('v'))
+      .then(m => m.radarState().map.fire('contextmenu', { latlng: { lat, lng: lon } }));
+  }, { lat: NEUTRAL.lat, lon: NEUTRAL.lon });
+  await p.waitForFunction(() => /נע לכיוון|כמעט לא זז|אין מספיק/.test(document.querySelector('#tab-radar .rv-summary').textContent), null, { timeout: 30000 });
+  const txt = await p.textContent('#tab-radar .rv-summary');
+  assert.match(txt, /לפי המכ״ם הגשם נע לכיוון מזרח/, txt);
+  assert.match(txt, /הרוח בגובה העננים נושבת לכיוון מזרח, 30 קמ״ש, תואם למכ״ם/, txt);
+  assert.equal(await p.inputValue('#loc-input'), '');
+  assert.ok(!calls.some(u => /api\.open-meteo\.com\/v1\/forecast/.test(u) && /models=/.test(u)), 'no forecast models fetched');
+  assert.ok(calls.some(u => /wind_speed_700hPa/.test(u)), 'one wind request for the radar point');
+  await shot(p, 'radar-standalone');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('radar: the map locate button sets the radar point', async () => {
+  const { p, ctx, errors } = await page({ geo: { latitude: NEUTRAL.lat, longitude: NEUTRAL.lon } });
+  await p.click('[aria-controls="tab-radar"]');
+  await p.click('#tab-radar .rv-locate-btn');
+  await p.waitForFunction(() => /נע לכיוון|כמעט לא זז|אין מספיק/.test(document.querySelector('#tab-radar .rv-summary').textContent), null, { timeout: 30000 });
+  assert.match(await p.textContent('#tab-radar .rv-summary'), /נע לכיוון מזרח/);
+  assert.equal(await p.isVisible('#tab-radar .rv-home-btn'), true);
+  assert.equal(await p.inputValue('#loc-input'), '', 'forecast untouched');
   assert.deepEqual(errors, []);
   await ctx.close();
 });
