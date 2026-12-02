@@ -357,3 +357,5 @@ h2, .sec-head h2, .viz h2 { margin: 24px 0 8px; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .rv-locate-btn { background: #2a2a2a; color: #ddd; border-color: rgba(255, 255, 255, 0.2); } }
 .radar-note { grid-column: 1 / -1; margin: 0; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13px; line-height: 20px; color: var(--text-2); }
 .dd-note { display: block; width: 100%; font-size: 13px; line-height: 20px; color: var(--muted); }
+.fog-win { display: block; width: 100%; }
+.fb-wins .fog-win { display: inline; margin-inline-start: 8px; }

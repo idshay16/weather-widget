@@ -332,7 +332,9 @@ test('model visibility under 1 km makes light precipitation fog (NOAA UPP extinc
 
 test('fog windows', () => {
   const rows = [10, 55, 70, 60, 20, 80].map((fog, i) => ({ t: 'h' + i, fog }));
-  assert.deepEqual(L.fogWindows(rows), [{ from: 'h1', to: 'h3', peak: 70 }, { from: 'h5', to: 'h5', peak: 80 }]);
+  assert.deepEqual(L.fogWindows(rows, 50, 0), [{ from: 'h1', to: 'h3', peak: 70 }, { from: 'h5', to: 'h5', peak: 80 }]);
+  assert.deepEqual(L.fogWindows(rows, 50), [{ from: 'h1', to: 'h5', peak: 80 }], 'a one-hour dip does not split');
+  assert.deepEqual(L.fogWindows(rows), [{ from: 'h2', to: 'h2', peak: 70 }, { from: 'h5', to: 'h5', peak: 80 }], 'default 65%');
   assert.deepEqual(L.fogWindows([{ t: 'a', fog: null }]), []);
 });
 

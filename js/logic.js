@@ -792,13 +792,16 @@ export function radarWeight(ev, hoursAhead) {
 }
 
 
-// Hours with fog chance at or above `thr`, as contiguous windows [{ from, to, peak }] (row objects with t and fog).
-export function fogWindows(rows, thr = 50) {
+// Hours with fog chance at or above `thr`, as windows [{ from, to, peak }] (rows with t and fog). A dip below the
+// threshold of up to `maxGap` hours inside a window does not split it.
+export function fogWindows(rows, thr = 65, maxGap = 1) {
   const out = [];
-  let cur = null;
+  let cur = null, gap = 0;
   for (const r of rows) {
-    if ((r.fog ?? 0) >= thr) { if (!cur) cur = { from: r.t, to: r.t, peak: r.fog }; else { cur.to = r.t; cur.peak = Math.max(cur.peak, r.fog); } }
-    else if (cur) { out.push(cur); cur = null; }
+    if ((r.fog ?? 0) >= thr) {
+      if (!cur) cur = { from: r.t, to: r.t, peak: r.fog }; else { cur.to = r.t; cur.peak = Math.max(cur.peak, r.fog); }
+      gap = 0;
+    } else if (cur && ++gap > maxGap) { out.push(cur); cur = null; gap = 0; }
   }
   if (cur) out.push(cur);
   return out;

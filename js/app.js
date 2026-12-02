@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612021154';
-import { parseLocation } from './location.js?v=202612021154';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612021154';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021154';
-import { helpBtn, initHelp } from './help.js?v=202612021154';
+import * as L from './logic.js?v=202612021215';
+import { parseLocation } from './location.js?v=202612021215';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612021215';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021215';
+import { helpBtn, initHelp } from './help.js?v=202612021215';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021154';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021154';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021215';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021215';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -390,7 +390,7 @@ function tempRange(r) {
 function agreeTag(a) { return a ? `<span class="agree agree-${a}">${AGREE[a]}</span>` : '<span class="agree">מקור יחיד</span>'; }
 function fogTag(v) {
   if (v == null) return '–';
-  const lvl = v >= 60 ? 'hi' : v >= 30 ? 'mid' : 'lo';
+  const lvl = v >= FOG_YES ? 'hi' : v >= FOG_MAYBE ? 'mid' : 'lo';
   return `<span class="fog fog-${lvl}">${bdi(n0(v), true)}</span>`;
 }
 
@@ -452,7 +452,7 @@ function visBlock(rows) {
 }
 
 function fogCfg(rows) {
-  return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: fPct, refs: [{ v: 30 }, { v: 60 }] },
+  return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: fPct, refs: [{ v: FOG_MAYBE }, { v: FOG_YES }] },
     series: [{ name: 'סיכוי לערפל', type: 'bars', cls: 's-fog', vals: rows.map(r => r.fog ?? null) }],
     tip: i => { const r = rows[i]; return [{ name: 'סיכוי משולב', cls: 's-fog', value: r.fog == null ? null : fPct(r.fog) }, { name: 'מודלים שמסמנים', value: r.fogN ? r.fogModels + '/' + r.fogN : null }, { name: 'ריצות אנסמבל', value: r.fogEns == null ? null : fPct(r.fogEns) }, { name: 'ראות', value: fVis(r.vis) }, ...(r.fogRadar ? [{ name: 'גשם חלש בלי גשם במכ״ם', value: fPct(r.fogRadar) }] : [])]; },
     label: 'סיכוי לערפל' };
@@ -506,6 +506,24 @@ function sliceWindow(D, hours) {
 
 function staleNote(stale) { return stale ? '<p class="msg warn">הנתונים ישנים. לחץ "רענן" למעלה</p>' : ''; }
 const fogOf = r => r.fog ?? null;
+const FOG_YES = 65, FOG_MAYBE = 30; // 65%+ = fog expected (very likely), 30–65% = possible
+
+// "ה׳ 03:00–08:00" (HTML): times isolated left-to-right so the range does not flip in RTL text; both ends get the
+// weekday only when the window crosses midnight.
+function spanLabel(w) {
+  const day = t => esc(timeLabel(t).replace(/\s\d\d:\d\d$/, '')), hh = t => t.slice(11, 16);
+  if (w.from === w.to) return `${day(w.from)} ${bdi(hh(w.from), true)}`;
+  return w.from.slice(0, 10) === w.to.slice(0, 10) ? `${day(w.from)} ${bdi(hh(w.from) + '–' + hh(w.to), true)}`
+    : `${day(w.from)} ${bdi(hh(w.from), true)} עד ${day(w.to)} ${bdi(hh(w.to), true)}`;
+}
+// Every window in the range: the expected ones (65%+), else the possible ones (30%+), each with its peak.
+function fogWindowsLine(rows) {
+  const yes = L.fogWindows(rows, FOG_YES), maybe = L.fogWindows(rows, FOG_MAYBE);
+  const list = ws => ws.map(w => `<span class="fog-win">${spanLabel(w)} <span class="muted">· עד ${bdi(pct(w.peak), true)}</span></span>`).join('');
+  if (yes.length) return `<b>צפוי ערפל</b>${list(yes)}`;
+  if (maybe.length) return `<b>ייתכן ערפל</b>${list(maybe)}`;
+  return '';
+}
 
 function renderSummary(D) {
   const el = $('#tab-summary');
@@ -533,11 +551,7 @@ function renderSummary(D) {
     ? `<div><dt>גשם</dt><dd>לא צפוי ב-24 השעות הקרובות</dd></div>`
     : `<div><dt>גשם ב-3 השעות הקרובות</dt><dd><b>${bdi(pct(p3), true)}</b></dd></div>
        <div><dt>גשם ב-24 השעות הקרובות</dt><dd><b>${bdi(pct(p24), true)}</b>${tot && tot.n && tot.p90 >= 0.1 ? ` <span class="muted">· בערך ${bdi(n1(tot.p50))} מ״מ (${bdi(n1(tot.p10) + '–' + n1(tot.p90))})</span>` : ''}</dd></div>`;
-  const fog24 = fogMax.v >= 30;
-  const span = w => `${esc(atTime(w.from))}${w.to !== w.from ? '–' + esc(w.to.slice(11, 16)) : ''}`;
-  const fogYes = L.fogWindows(W24.rows, 60), fogMaybe = L.fogWindows(W24.rows, 30);
-  const fogLine = fogYes.length ? `<b>צפוי ערפל</b> ${span(fogYes[0])} <span class="muted">· עד ${bdi(pct(fogYes[0].peak), true)}</span>`
-    : fogMaybe.length ? `<b>ייתכן ערפל</b> ${span(fogMaybe[0])} <span class="muted">· עד ${bdi(pct(fogMaybe[0].peak), true)}</span>` : '';
+  const fogLine = fogWindowsLine(Wn.rows);
   el.innerHTML = `
     ${staleNote(W24.stale)}
     <section class="lead">
@@ -549,7 +563,7 @@ function renderSummary(D) {
       </div>
       <dl class="facts">
         ${rainRows}${drizzleRow}
-        <div><dt>ערפל ב-24 השעות הקרובות</dt><dd>${fogLine || '<b>לא צפוי ערפל</b>'}</dd></div>
+        <div><dt>ערפל ב${esc(winName(S.win))} הקרובים</dt><dd>${fogLine || '<b>לא צפוי ערפל</b>'}</dd></div>
       </dl>
       ${radarNote}
     </section>
@@ -557,7 +571,7 @@ function renderSummary(D) {
     ${block('טמפרטורה', '', tempChartCfg(Wn.rows, false))}
     ${rainInWin ? `${ens ? block('סיכוי לגשם', '', rainProbCfg(Wn.rows)) : ''}${block('כמות משקעים', 'מ״מ לשעה, כולל טפטוף', precipChartCfg(Wn.rows))}`
       : S.win > 24 ? `<p class="quiet-line">לא צפוי גשם ב${esc(winName(S.win))} הקרובים</p>` : ''}
-    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows)) + visBlock(Wn.rows) : S.win > 24 ? `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>` : ''}
+    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% ייתכן, 65% צפוי', fogCfg(Wn.rows)) + visBlock(Wn.rows) : S.win > 24 ? `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>` : ''}
     ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
       <thead><tr><th>שעה</th><th>טמפ׳</th><th>גשם</th><th>ערפל</th><th>ראות</th></tr></thead>
       <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(fogOf(r))}</td><td>${r.vis == null ? '–' : bdi(fVis(r.vis))}</td></tr>`).join('')}</tbody>
@@ -622,9 +636,9 @@ function renderModels(D) {
     ${block('לחות וענן נמוך', '', moistCfg(Wn.rows))}
     ${fold('fog', 'ערפל', `
       <div class="sec-head"><span></span>${helpBtn('fog')}</div>
-      ${block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows))}
+      ${block('סיכוי לערפל', 'הקווים: 30% ייתכן, 65% צפוי', fogCfg(Wn.rows))}
       ${visBlock(Wn.rows)}
-      ${fogPeak && fogPeak.fog >= 15 ? fogBreakdown(fogPeak, fogDefs) : '<p class="quiet-line">אין סימני ערפל בטווח</p>'}
+      ${fogPeak && fogPeak.fog >= 15 ? fogBreakdown(fogPeak, fogDefs, fogWindowsLine(Wn.rows)) : '<p class="quiet-line">אין סימני ערפל בטווח</p>'}
       ${block('פער טמפרטורה מנקודת הטל', 'ממוצע המודלים. מתחת לקו האוויר קרוב לרוויה', spreadCfg(Wn.rows))}`)}
     ${fold('table', 'טבלה לפי מודל', `<div class="table-wrap"><table>
       <thead><tr><th>מודל</th><th>עכשיו</th><th>עד</th><th>גובה</th></tr></thead>
@@ -634,10 +648,11 @@ function renderModels(D) {
 }
 
 // How the fog number at its peak hour is built: models average + ensemble share, each model, and the signals.
-function fogBreakdown(r, defs) {
+function fogBreakdown(r, defs, windowsLine = '') {
   const row = (name, v, strong) => `<li class="fb-row${strong ? ' fb-strong' : ''}"><span class="fb-name">${esc(name)}</span><meter min="0" max="100" low="30" high="60" optimum="0" value="${Math.round(v ?? 0)}"></meter><bdi dir="ltr" class="fb-val">${v == null ? '–' : pct(v)}</bdi></li>`;
   const models = defs.filter(d => d.name !== 'אנסמבל').map(d => ({ name: d.name, v: d.get(r) })).filter(x => x.v != null).sort((a, b) => b.v - a.v);
   return `<div class="fog-break">
+    ${windowsLine ? `<p class="fb-title fb-wins">${windowsLine}</p>` : ''}
     <p class="fb-title">השיא: <b>${bdi(pct(r.fog), true)}</b> ${esc(atTime(r.t))}</p>
     <ul class="fb-list">
       ${row('מודלים · 60%', r.fogDet, true)}
