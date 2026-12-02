@@ -5,8 +5,8 @@
 // until the user picks one. With a point: distance rings, nearest rain, motion measured from the radar frames, and the
 // wind at cloud level (700 hPa) from Open-Meteo for that point, as a second estimate of where rain will move.
 // What leaves the browser: map/radar tile coordinates of the area on screen; the point only to Open-Meteo for the wind.
-import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, nearestEchoInSector, compassHe, dropPersistent } from './logic.js?v=202612021234';
-import { request, buildUrl } from './api.js?v=202612021234';
+import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, nearestEchoInSector, compassHe, dropPersistent } from './logic.js?v=202612021955';
+import { request, buildUrl } from './api.js?v=202612021955';
 
 const MAPS_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const POINT_Z = 7, WORLD = { center: [30, 20], z: 3 };
@@ -204,7 +204,8 @@ function summary() {
     const agree = m && m.kmh >= 5 ? Math.abs(((m.bearing - w.toward + 540) % 360) - 180) <= 45 : null;
     parts.push(`<p class="${m && m.kmh >= 5 ? 'muted small' : ''}">הרוח בגובה העננים נושבת לכיוון ${compassHe(w.toward)}, <bdi dir="ltr">${Math.round(w.kmh)}</bdi> קמ״ש${agree === true ? ', תואם למכ״ם' : agree === false ? ', לא תואם למכ״ם: הגשם אולי מתפתח במקום' : n ? ', ולשם גשם חדש צפוי לנוע' : ''}</p>`);
   } else if (w) parts.push('<p class="muted small">הרוח בגובה העננים חלשה</p>');
-  out.innerHTML = parts.join('');
+  const caveat = !n || n.d * R.cellKm > 4 ? '<p class="muted small">המכ״ם עלול לפספס גשם מעננים נמוכים, במיוחד באזורים הרריים ורחוקים מהמכ״ם</p>' : '';
+  out.innerHTML = parts.join('') + caveat;
 }
 
 // Everything that depends on the point: motion, nearest rain, wind. Errors never leave the radar stuck.

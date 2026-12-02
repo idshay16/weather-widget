@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612021234';
-import { parseLocation } from './location.js?v=202612021234';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612021234';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021234';
-import { helpBtn, initHelp } from './help.js?v=202612021234';
+import * as L from './logic.js?v=202612021955';
+import { parseLocation } from './location.js?v=202612021955';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612021955';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021955';
+import { helpBtn, initHelp } from './help.js?v=202612021955';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021234';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021234';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021955';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021955';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -326,8 +326,10 @@ function compute() {
       t, lead, c, ens, range, feels,
       pq: pv.length ? { p50: L.weightedQuantile(pv, pw, 0.5), p90: L.weightedQuantile(pv, pw, 0.9) } : null,
       // very light precipitation (< 0.5 mm/h) while the radar shows no rain on its way: mostly fog the models drew as rain
-      rain: RAIN_THRESHOLDS.map(th => (pv.length ? 100 * pv.reduce((s, v, k) => s + (v >= th && pc[k] === 'rain' ? pw[k] * (v < 0.5 ? 1 - rw : 1) : 0), 0) / wsum : null)),
-      fogRadar: pv.length && rw ? 100 * rw * pv.reduce((s, v, k) => s + (v >= 0.1 && v < 0.5 && (ph[k] ?? 0) >= 90 ? pw[k] : 0), 0) / wsum : 0,
+      // only in near-saturated air (RH ≥ 95%), where fog is a real explanation: the radar can miss rain from low clouds
+      // (beam above the rain far from the radar or behind hills), so a dry radar alone never cancels rain
+      rain: RAIN_THRESHOLDS.map(th => (pv.length ? 100 * pv.reduce((s, v, k) => s + (v >= th && pc[k] === 'rain' ? pw[k] * (v < 0.5 && (ph[k] ?? 0) >= 95 ? 1 - rw : 1) : 0), 0) / wsum : null)),
+      fogRadar: pv.length && rw ? 100 * rw * pv.reduce((s, v, k) => s + (v >= 0.1 && v < 0.5 && (ph[k] ?? 0) >= 95 ? pw[k] : 0), 0) / wsum : 0,
       rw,
       drizzle: pv.length ? 100 * pv.reduce((s, v, k) => s + (pc[k] === 'drizzle' ? pw[k] : 0), 0) / wsum : null,
       gust: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_gusts_10m?.[j]; })),
@@ -364,7 +366,8 @@ function windowRain(D, idx, thr = 0.1) {
     if (!a) continue;
     let s = 0, seen = false;
     const cls = D.pool.cls.get(k);
-    for (const i of idx) if (a[i] != null) { seen = true; if (!cls || cls[i] === 'rain') s += a[i] * (a[i] < 0.5 ? 1 - (D.rows[i]?.rw || 0) : 1); } // drizzle and radar-dry light rain are not rain
+    const rh = mem.relative_humidity_2m;
+    for (const i of idx) if (a[i] != null) { seen = true; if (!cls || cls[i] === 'rain') s += a[i] * (a[i] < 0.5 && (rh?.[i] ?? 0) >= 95 ? 1 - (D.rows[i]?.rw || 0) : 1); } // drizzle, and radar-dry light rain in saturated air, are not rain
     if (!seen) continue;
     const mw = D.pool.rainW.get(k) ?? 1;
     w += mw; if (s >= thr) hit += mw;
@@ -551,7 +554,7 @@ function renderSummary(D) {
     ? '<p class="radar-note">המכ״ם: יש גשם מעל הנקודה עכשיו</p>'
     : rev.upwindKm != null
       ? `<p class="radar-note">המכ״ם: גשם בדרך, כ-${bdi(Math.round(rev.upwindKm))} ק״מ, יכול להגיע בעוד כ-${bdi(Math.max(1, Math.round(rev.upwindKm / rev.speedKmh)))} שעות</p>`
-      : '<p class="radar-note">המכ״ם: אין גשם בדרך כרגע, ולכן גשם חלש שהמודלים חוזים לשעות הקרובות נספר כערפל</p>';
+      : '<p class="radar-note">המכ״ם: אין גשם בדרך כרגע. בשעות הקרובות, גשם חלש מאוד שהמודלים חוזים באוויר רווי נספר כערפל</p>';
   const rainRows = dry24
     ? `<div><dt>גשם</dt><dd>לא צפוי ב-24 השעות הקרובות</dd></div>`
     : `<div><dt>גשם ב-3 השעות הקרובות</dt><dd><b>${bdi(pct(p3), true)}</b></dd></div>

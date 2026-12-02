@@ -215,3 +215,7 @@ and from search snippets cross-checked between sources:
 - Zhou & Du (2010): multi-rule fog diagnosis tripled ETS over visibility-only (0.063 → 0.192), ensemble 0.225. Their
   rules rely on liquid water and cloud base, which Open-Meteo does not provide; exact thresholds not verified.
 - Models that output visibility count double in the fog average (they diagnose fog from cloud water directly).
+- 2026-12-02 evening, user report: rain falling at their point (north, hilly) while RainViewer showed no echo nearby,
+  although RainViewer's coverage map marks the whole north as covered. Likely beam overshoot of low-cloud rain far from
+  the radar and behind terrain. So the radar-dry rule now applies only where models have RH ≥ 95% (fog plausible),
+  and the radar tab notes that it can miss rain from low clouds.
