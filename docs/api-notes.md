@@ -202,7 +202,12 @@ and from search snippets cross-checked between sources:
 - UPP's clear-air RH visibility, 90·exp(−2.5·q) with q = clamp(RH/100 − 0.15, 0, 0.8), never goes below ~12 km:
   RH alone does not diagnose fog there. Fog comes from cloud water at the surface; `CLDRAD.f` treats cloud at the
   lowest level as fog. Here: cloud cover at the pressure level just above ground (1000/975/950/925 hPa, chosen from
-  elevation and MSLP), weight 2 in the fog score. Availability per model not yet checked live (quota).
+  elevation and MSLP), weight 2 in the fog score. Checked live 2026-12-02 (neutral point, 24 h): cloud_cover_1000hPa
+  returns values for AIFS, ICON, GFS, UKMO, Météo-France, GEM, JMA and CMA, but not ECMWF IFS HRES (which has
+  visibility instead); 975 hPa is missing for AIFS, Météo-France, GEM and JMA, 950 hPa for AIFS and JMA. When the first
+  level above ground is missing, the next one up is used.
+- The build environment's egress IPs are shared and rotate: some requests get `429 Daily API request limit exceeded`
+  while the next one succeeds. That is not the app's or the user's quota.
 - Gultepe et al. (2006/2009) RH fit: Vis[km] = −41.5·ln(RH) + 192.3 (RH > 30%), ~1.2 km at 100%: used as the graded
   humidity term (0 at ~90%, ~1 at 100%).
 - Holtslag et al. (2010): FSI has reasonable skill; < 31 high, 31–55 moderate, > 55 low (one version says 51).

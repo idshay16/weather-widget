@@ -347,3 +347,9 @@ test('near-surface cloud picks the level above ground and raises fog', () => {
   const withCloud = L.fogProb(L.fogFeatures({ ...base, cloud_cover_1000hPa: arr(100) }, 5, true, 20)).p;
   assert.ok(withCloud > without + 20, `cloud at the surface ${withCloud} vs clear ${without}`);
 });
+
+test('near-surface cloud falls back one level when a model lacks it', () => {
+  const v = { pressure_msl: [1015], cloud_cover_1000hPa: [10], cloud_cover_950hPa: [90], cloud_cover_925hPa: [60] }; // no 975 (like GEM/JMA)
+  assert.deepEqual(L.nearSurfaceCloud(v, 0, 250), { level: 950, cover: 90 }, 'at 250 m: 975 missing, use 950');
+  assert.equal(L.nearSurfaceCloud({ pressure_msl: [1015] }, 0, 20), null);
+});

@@ -655,8 +655,13 @@ export function rainWeights(stats, { minEvents = 5, k = 0.5 } = {}) {
 export function nearSurfaceCloud(v, i, elev) {
   const pmsl = v.pressure_msl?.[i];
   const psfc = pmsl != null ? pmsl * Math.exp(-(elev ?? 0) / 8434) : 1013.25 * Math.exp(-(elev ?? 0) / 8434);
+  // first level above the ground; if a model lacks it (975/950 are missing in several), the next one up
+  let tried = 0;
   for (const lvl of [1000, 975, 950, 925]) {
-    if (lvl < psfc - 3) { const c = v['cloud_cover_' + lvl + 'hPa']?.[i]; return c == null ? null : { level: lvl, cover: c }; }
+    if (lvl >= psfc - 3) continue;
+    const c = v['cloud_cover_' + lvl + 'hPa']?.[i];
+    if (c != null) return { level: lvl, cover: c };
+    if (++tried >= 2) break;
   }
   return null;
 }
