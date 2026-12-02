@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612021135';
-import { parseLocation } from './location.js?v=202612021135';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612021135';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021135';
-import { helpBtn, initHelp } from './help.js?v=202612021135';
+import * as L from './logic.js?v=202612021154';
+import { parseLocation } from './location.js?v=202612021154';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612021154';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021154';
+import { helpBtn, initHelp } from './help.js?v=202612021154';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021135';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021135';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021154';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021154';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -337,12 +337,14 @@ function compute() {
       fogModels: fogs.filter(f => f.p >= 30).length, fogN: fogs.length,
       fogSignals: Object.keys(FOG_SIGNALS).filter(k => { const hot = fogs.filter(f => f.p >= 30); return hot.length && hot.filter(f => f.parts && f.parts[k] > 0.5).length >= hot.length / 2; }),
       wind: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_speed_10m?.[j]; })),
-      vis: Math.min(...dets.filter(d => useVisFor(d.id)).map(d => { const j = at(d.m, t); const v = j == null ? null : d.m.v.visibility?.[j]; return v == null ? Infinity : v; })),
+      ...(() => {
+        const vs = dets.filter(d => useVisFor(d.id)).map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.visibility?.[j] ?? null; }).filter(v => v != null).sort((a, b) => a - b);
+        return { vis: vs.length ? L.quantile(vs, 0.5) : null, visMin: vs.length ? vs[0] : null, visN: vs.length };
+      })(),
       rh: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.relative_humidity_2m?.[j]; })),
       low: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.cloud_cover_low?.[j]; })),
     };
   });
-  for (const r of rows) if (!Number.isFinite(r.vis)) r.vis = null;
   const ensT = L.fogTiming(rows.map(r => r.fogEns));
   rows.forEach((r, k) => {
     r.fogEns = ensT[k];
@@ -433,10 +435,26 @@ function rainProbCfg(rows) {
       ...(rows.some(r => (r.drizzle ?? 0) >= 10) ? [{ name: 'גשם חלש מאוד במודלים', type: 'line', cls: 's-ink', dash: true, vals: rows.map(r => r.drizzle) }] : [])], label: 'סיכוי לגשם' };
 }
 
+const fVis = m => (m == null ? null : m >= 10000 ? '10+ ק״מ' : m >= 1000 ? (Math.round(m / 100) / 10) + ' ק״מ' : Math.round(m / 50) * 50 + ' מ׳');
+// Visibility from the models that compute it themselves (cloud water at the surface): median line, band down to the
+// worst model, line at 1 km (below it is fog). Capped at 10 km so the low end, where fog lives, stays readable.
+function visCfg(rows) {
+  const km = v => (v == null ? null : Math.min(10, v / 1000));
+  return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 10, fmt: v => String(Math.round(v)), refs: [{ v: 1 }] },
+    series: [
+      { name: 'הטווח עד המודל הפסימי', type: 'band', cls: 's-band', lo: rows.map(r => km(r.visMin)), hi: rows.map(r => km(r.vis)) },
+      { name: 'ראות (חציון)', type: 'line', cls: 's-fogline', vals: rows.map(r => km(r.vis)) }],
+    tip: i => { const r = rows[i]; return [{ name: 'ראות (חציון)', cls: 's-fogline', type: 'line', value: fVis(r.vis) }, { name: 'המודל הפסימי', value: fVis(r.visMin) }, { name: 'מודלים', value: r.visN ? String(r.visN) : null }]; },
+    label: 'ראות לפי שעה' };
+}
+function visBlock(rows) {
+  return rows.some(r => r.vis != null) ? block('ראות', 'ק״מ, לפי המודלים שמחשבים ראות. מתחת לקו של 1 ק״מ זה ערפל', visCfg(rows)) : '';
+}
+
 function fogCfg(rows) {
   return { times: rows.map(r => r.t), height: 150, y: { min: 0, max: 100, fmt: fPct, refs: [{ v: 30 }, { v: 60 }] },
     series: [{ name: 'סיכוי לערפל', type: 'bars', cls: 's-fog', vals: rows.map(r => r.fog ?? null) }],
-    tip: i => { const r = rows[i]; return [{ name: 'סיכוי משולב', cls: 's-fog', value: r.fog == null ? null : fPct(r.fog) }, { name: 'מודלים שמסמנים', value: r.fogN ? r.fogModels + '/' + r.fogN : null }, { name: 'ריצות אנסמבל', value: r.fogEns == null ? null : fPct(r.fogEns) }, ...(r.fogRadar ? [{ name: 'גשם חלש בלי גשם במכ״ם', value: fPct(r.fogRadar) }] : [])]; },
+    tip: i => { const r = rows[i]; return [{ name: 'סיכוי משולב', cls: 's-fog', value: r.fog == null ? null : fPct(r.fog) }, { name: 'מודלים שמסמנים', value: r.fogN ? r.fogModels + '/' + r.fogN : null }, { name: 'ריצות אנסמבל', value: r.fogEns == null ? null : fPct(r.fogEns) }, { name: 'ראות', value: fVis(r.vis) }, ...(r.fogRadar ? [{ name: 'גשם חלש בלי גשם במכ״ם', value: fPct(r.fogRadar) }] : [])]; },
     label: 'סיכוי לערפל' };
 }
 
@@ -539,10 +557,10 @@ function renderSummary(D) {
     ${block('טמפרטורה', '', tempChartCfg(Wn.rows, false))}
     ${rainInWin ? `${ens ? block('סיכוי לגשם', '', rainProbCfg(Wn.rows)) : ''}${block('כמות משקעים', 'מ״מ לשעה, כולל טפטוף', precipChartCfg(Wn.rows))}`
       : S.win > 24 ? `<p class="quiet-line">לא צפוי גשם ב${esc(winName(S.win))} הקרובים</p>` : ''}
-    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows)) : S.win > 24 ? `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>` : ''}
+    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows)) + visBlock(Wn.rows) : S.win > 24 ? `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>` : ''}
     ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
-      <thead><tr><th>שעה</th><th>טמפ׳</th><th>גשם</th><th>ערפל</th></tr></thead>
-      <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(fogOf(r))}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>שעה</th><th>טמפ׳</th><th>גשם</th><th>ערפל</th><th>ראות</th></tr></thead>
+      <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(fogOf(r))}</td><td>${r.vis == null ? '–' : bdi(fVis(r.vis))}</td></tr>`).join('')}</tbody>
     </table></div>`)}`;
 }
 
@@ -605,6 +623,7 @@ function renderModels(D) {
     ${fold('fog', 'ערפל', `
       <div class="sec-head"><span></span>${helpBtn('fog')}</div>
       ${block('סיכוי לערפל', 'הקווים: 30% אפשרי, 60% סביר', fogCfg(Wn.rows))}
+      ${visBlock(Wn.rows)}
       ${fogPeak && fogPeak.fog >= 15 ? fogBreakdown(fogPeak, fogDefs) : '<p class="quiet-line">אין סימני ערפל בטווח</p>'}
       ${block('פער טמפרטורה מנקודת הטל', 'ממוצע המודלים. מתחת לקו האוויר קרוב לרוויה', spreadCfg(Wn.rows))}`)}
     ${fold('table', 'טבלה לפי מודל', `<div class="table-wrap"><table>

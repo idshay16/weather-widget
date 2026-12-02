@@ -84,6 +84,7 @@ test('one field: paste a location and the forecast loads', async () => {
   assert.ok(!/משקל שווה|משוקלל לפי דיוק/.test(sum), 'no technical weighting line in the summary');
   assert.match(sum, /ערפל ב-24 השעות הקרובות\s*(צפוי ערפל|ייתכן ערפל)\s*ב/, 'mock has fog every morning: a yes/maybe with hours');
   assert.ok(await p.locator('#tab-summary svg.cf-svg').count() >= 2, 'summary charts drawn');
+  assert.match(sum, /ראות\s*ק״מ, לפי המודלים שמחשבים ראות/, 'visibility chart under the fog chart');
   assert.match(sum, /לא צפוי גשם|סיכוי לגשם/, 'rain shown as a line when dry, as charts when wet');
   await shot(p, 'summary');
 
