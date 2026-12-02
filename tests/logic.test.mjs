@@ -322,3 +322,28 @@ test('radar evidence: upwind sector and weight over the next hours', () => {
   assert.equal(L.radarWeight({ overheadKm: 3 }, 1), 0, 'raining now: radar does not overrule');
   assert.equal(L.radarWeight(null, 1), 0);
 });
+
+test('model visibility under 1 km makes light precipitation fog (NOAA UPP extinction)', () => {
+  assert.equal(L.classifyPrecip(0.4, 61, 3, 85, 10, 600), 'drizzle', 'sub-km visibility with light rain is fog');
+  assert.equal(L.classifyPrecip(0.4, 61, 3, 85, 10, 15000), 'rain');
+  assert.equal(L.classifyPrecip(5, 63, 3, 85, 10, 600), 'rain', 'heavy rain stays rain');
+  assert.deepEqual(L.precipClasses({ precipitation: [0.4], weather_code: [61], visibility: [500] }), ['drizzle']);
+});
+
+test('fog windows', () => {
+  const rows = [10, 55, 70, 60, 20, 80].map((fog, i) => ({ t: 'h' + i, fog }));
+  assert.deepEqual(L.fogWindows(rows), [{ from: 'h1', to: 'h3', peak: 70 }, { from: 'h5', to: 'h5', peak: 80 }]);
+  assert.deepEqual(L.fogWindows([{ t: 'a', fog: null }]), []);
+});
+
+test('near-surface cloud picks the level above ground and raises fog', () => {
+  const v = { pressure_msl: [1015], cloud_cover_1000hPa: [95], cloud_cover_975hPa: [40], cloud_cover_950hPa: [10], cloud_cover_925hPa: [0] };
+  assert.deepEqual(L.nearSurfaceCloud(v, 0, 20), { level: 1000, cover: 95 });
+  assert.equal(L.nearSurfaceCloud(v, 0, 700).level, 925, 'at 700 m the 1000–950 hPa levels are below ground');
+  assert.ok(Math.abs(L.visFromRH(100) - 1.19) < 0.02 && L.visFromRH(90) > 5);
+  const H = 6, arr = x => Array(H).fill(x);
+  const base = { temperature_2m: arr(10), dew_point_2m: arr(9), relative_humidity_2m: arr(94), wind_speed_10m: arr(6), pressure_msl: arr(1015) };
+  const without = L.fogProb(L.fogFeatures({ ...base, cloud_cover_1000hPa: arr(5) }, 5, true, 20)).p;
+  const withCloud = L.fogProb(L.fogFeatures({ ...base, cloud_cover_1000hPa: arr(100) }, 5, true, 20)).p;
+  assert.ok(withCloud > without + 20, `cloud at the surface ${withCloud} vs clear ${without}`);
+});

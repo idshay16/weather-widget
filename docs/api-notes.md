@@ -190,3 +190,23 @@ User report: fog for hours, no rain and no drizzle, while the site showed 80–9
   sector it comes from (radar motion, else 700 hPa wind, else 30 km/h). `radarWeight` = 1 for 2 h, fading to 0 at 6 h,
   and 0 once upwind rain could arrive or when it rains overhead. In that window, very light model precipitation
   (< 0.5 mm/h) counts toward rain only by (1 − weight), and toward fog by weight when RH ≥ 90%.
+
+## Fog formulas from the literature (2026-12-02)
+
+The papers' hosts (mdpi, pmc, ametsoc, wur) are not reachable from the build environment, so constants come from the
+NOAA Unified Post Processor source (github.com/NOAA-EMC/UPP, `sorc/ncep_post.fd/CALVIS.f`, `CALVIS_GSD.f`, `CLDRAD.f`)
+and from search snippets cross-checked between sources:
+- Extinction (UPP CALVIS; Kunkel 1984 cloud water, Stoelinga & Warner 1999 rain): beta = 144.7·C^0.88 (cloud water),
+  2.24·C^0.75 (rain), C in g/m³, vis = 3.912/beta km (GSD variant: 3.0/beta). Light rain alone leaves 15–25 km, so a
+  model visibility < 1 km with light precipitation is classed as fog, not rain (`classifyPrecip`).
+- UPP's clear-air RH visibility, 90·exp(−2.5·q) with q = clamp(RH/100 − 0.15, 0, 0.8), never goes below ~12 km:
+  RH alone does not diagnose fog there. Fog comes from cloud water at the surface; `CLDRAD.f` treats cloud at the
+  lowest level as fog. Here: cloud cover at the pressure level just above ground (1000/975/950/925 hPa, chosen from
+  elevation and MSLP), weight 2 in the fog score. Availability per model not yet checked live (quota).
+- Gultepe et al. (2006/2009) RH fit: Vis[km] = −41.5·ln(RH) + 192.3 (RH > 30%), ~1.2 km at 100%: used as the graded
+  humidity term (0 at ~90%, ~1 at 100%).
+- Holtslag et al. (2010): FSI has reasonable skill; < 31 high, 31–55 moderate, > 55 low (one version says 51).
+  Matches the FSI scaling already used.
+- Zhou & Du (2010): multi-rule fog diagnosis tripled ETS over visibility-only (0.063 → 0.192), ensemble 0.225. Their
+  rules rely on liquid water and cloud base, which Open-Meteo does not provide; exact thresholds not verified.
+- Models that output visibility count double in the fog average (they diagnose fog from cloud water directly).

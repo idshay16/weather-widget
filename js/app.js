@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612021112';
-import { parseLocation } from './location.js?v=202612021112';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612021112';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021112';
-import { helpBtn, initHelp } from './help.js?v=202612021112';
+import * as L from './logic.js?v=202612021124';
+import { parseLocation } from './location.js?v=202612021124';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612021124';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612021124';
+import { helpBtn, initHelp } from './help.js?v=202612021124';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021112';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021112';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612021124';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612021124';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -260,12 +260,14 @@ function hourUTC(t) {
 function modelFog(id, m) {
   if (!m._fog) {
     const uv = useVisFor(id), p = [], parts = [];
-    for (let j = 0; j < m.times.length; j++) { const f = L.fogProb(L.fogFeatures(m.v, j, uv)); p.push(f ? f.p : null); parts.push(f ? f.parts : null); }
-    m._fog = { p: L.fogTiming(p), parts };
+    const elev = m.meta?.elevation ?? null;
+    for (let j = 0; j < m.times.length; j++) { const f = L.fogProb(L.fogFeatures(m.v, j, uv, elev)); p.push(f ? f.p : null); parts.push(f ? f.parts : null); }
+    // models that output visibility compute fog itself (cloud water at the surface), the others only give indirect signs
+    m._fog = { p: L.fogTiming(p), parts, hasVis: uv && !!m.v.visibility?.some(x => x != null) };
   }
   return m._fog;
 }
-const FOG_SIGNALS = { direct: 'המודל מסמן ערפל', drizzle: 'טפטוף קל באוויר רווי', sat: 'טמפרטורה קרובה לנקודת הטל', calm: 'רוח חלשה', inversion: 'אינברסיה (אוויר חם מעל)', fsi: 'מדד יציבות FSI נמוך', cooling: 'לילה בהיר', wet: 'גשם ב-24 השעות האחרונות', trend: 'מתקרר לכיוון רוויה' };
+const FOG_SIGNALS = { direct: 'מודל מחשב ראות מתחת ל-1 ק״מ או ערפל', lowlevel: 'ענן בגובה הקרקע במודל', drizzle: 'טפטוף קל באוויר רווי', sat: 'טמפרטורה קרובה לנקודת הטל', calm: 'רוח חלשה', inversion: 'אינברסיה (אוויר חם מעל)', fsi: 'מדד יציבות FSI נמוך', cooling: 'לילה בהיר', wet: 'גשם ב-24 השעות האחרונות', trend: 'מתקרר לכיוון רוויה' };
 
 function compute() {
   const ax = axis();
@@ -316,7 +318,7 @@ function compute() {
     }
     const precDet = dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.precipitation?.[j] ?? null; }).filter(v => v != null).sort((a, b) => a - b);
     const probDet = dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.precipitation_probability?.[j] ?? null; }).filter(v => v != null);
-    const fogs = dets.map(d => { const j = at(d.m, t), F = modelFog(d.id, d.m); return j == null || F.p[j] == null ? null : { p: F.p[j], parts: F.parts[j] }; }).filter(Boolean);
+    const fogs = dets.map(d => { const j = at(d.m, t), F = modelFog(d.id, d.m); return j == null || F.p[j] == null ? null : { p: F.p[j], parts: F.parts[j], w: F.hasVis ? 2 : 1 }; }).filter(Boolean);
     let fe = null; // ensemble: weighted share of members that saturate near the ground
     if (pool.members.size) { let w = 0, h = 0; for (const [k, mem] of pool.members) { const x = L.memberFog(mem, i, S.fog); if (x == null) continue; const mw = memberW(k, () => 1); w += mw; h += x * mw; } fe = w ? 100 * h / w : null; }
     const wsum = pw.reduce((s, w) => s + w, 0);
@@ -331,7 +333,7 @@ function compute() {
       gust: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_gusts_10m?.[j]; })),
       dewSpread: L.mean(dets.map(d => { const j = at(d.m, t); const a = j == null ? null : d.m.v.temperature_2m?.[j], b = j == null ? null : d.m.v.dew_point_2m?.[j]; return a == null || b == null ? null : a - b; })),
       precDet: precDet.length ? L.quantile(precDet, .5) : null, probDet: probDet.length ? L.mean(probDet) : null,
-      fogDet: fogs.length ? L.mean(fogs.map(f => f.p)) : null, fogEns: fe,
+      fogDet: fogs.length ? fogs.reduce((s, f) => s + f.p * f.w, 0) / fogs.reduce((s, f) => s + f.w, 0) : null, fogEns: fe,
       fogModels: fogs.filter(f => f.p >= 30).length, fogN: fogs.length,
       fogSignals: Object.keys(FOG_SIGNALS).filter(k => { const hot = fogs.filter(f => f.p >= 30); return hot.length && hot.filter(f => f.parts && f.parts[k] > 0.5).length >= hot.length / 2; }),
       wind: L.mean(dets.map(d => { const j = at(d.m, t); return j == null ? null : d.m.v.wind_speed_10m?.[j]; })),
@@ -514,7 +516,10 @@ function renderSummary(D) {
     : `<div><dt>גשם ב-3 השעות הקרובות</dt><dd><b>${bdi(pct(p3), true)}</b></dd></div>
        <div><dt>גשם ב-24 השעות הקרובות</dt><dd><b>${bdi(pct(p24), true)}</b>${tot && tot.n && tot.p90 >= 0.1 ? ` <span class="muted">· בערך ${bdi(n1(tot.p50))} מ״מ (${bdi(n1(tot.p10) + '–' + n1(tot.p90))})</span>` : ''}</dd></div>`;
   const fog24 = fogMax.v >= 30;
-  const fogLine = fogMax.v >= 30 ? `<b>${fogMax.v >= 60 ? 'סביר' : 'אפשרי'}</b> · ${bdi(pct(fogMax.v), true)} ${esc(atTime(fogMax.t))}` : 'אין סימנים';
+  const span = w => `${esc(atTime(w.from))}${w.to !== w.from ? '–' + esc(w.to.slice(11, 16)) : ''}`;
+  const fogYes = L.fogWindows(W24.rows, 60), fogMaybe = L.fogWindows(W24.rows, 30);
+  const fogLine = fogYes.length ? `<b>צפוי ערפל</b> ${span(fogYes[0])} <span class="muted">· עד ${bdi(pct(fogYes[0].peak), true)}</span>`
+    : fogMaybe.length ? `<b>ייתכן ערפל</b> ${span(fogMaybe[0])} <span class="muted">· עד ${bdi(pct(fogMaybe[0].peak), true)}</span>` : '';
   el.innerHTML = `
     ${staleNote(W24.stale)}
     <section class="lead">
@@ -526,7 +531,7 @@ function renderSummary(D) {
       </div>
       <dl class="facts">
         ${rainRows}${drizzleRow}
-        <div><dt>${fog24 ? 'ערפל ב-24 השעות הקרובות' : 'ערפל'}</dt><dd>${fog24 ? fogLine : 'אין סימנים ב-24 השעות הקרובות'}</dd></div>
+        <div><dt>ערפל ב-24 השעות הקרובות</dt><dd>${fogLine || '<b>לא צפוי ערפל</b>'}</dd></div>
       </dl>
       ${radarNote}
     </section>

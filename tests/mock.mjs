@@ -24,6 +24,7 @@ function synth(times, { offset = 0, seed = 1, step = 1, fog = true } = {}) {
     const dew = foggy ? T - 0.5 : T - 6;
     o.temperature_2m.push(on ? +T.toFixed(1) : null);
     (o.wind_speed_700hPa ||= []).push(30); (o.wind_direction_700hPa ||= []).push(270); // from the west: rain moves east
+    (o.cloud_cover_1000hPa ||= []).push(foggy ? 100 : 15); (o.pressure_msl ||= []).push(1016);
     o.apparent_temperature.push(on ? +(T - (foggy ? 1 : 2.5)).toFixed(1) : null);
     o.dew_point_2m.push(on ? +dew.toFixed(1) : null);
     o.relative_humidity_2m.push(on ? (foggy ? 98 : 65) : null);

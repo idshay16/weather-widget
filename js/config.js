@@ -37,7 +37,9 @@ export const FORECAST_VARS = ['temperature_2m', 'apparent_temperature', 'relativ
   'wind_direction_10m', 'wind_gusts_10m', 'pressure_msl', 'freezing_level_height', 'cape', 'shortwave_radiation', 'is_day',
   'precipitation_probability',
   // fog: low-level inversion and the Fog Stability Index need the 925/850 hPa levels
-  'temperature_925hPa', 'temperature_850hPa', 'wind_speed_850hPa'];
+  'temperature_925hPa', 'temperature_850hPa', 'wind_speed_850hPa',
+  // fog: cloud at the level just above the ground (NOAA UPP treats cloud at the surface as fog); unsupported ones are dropped
+  'cloud_cover_1000hPa', 'cloud_cover_975hPa', 'cloud_cover_950hPa', 'cloud_cover_925hPa'];
 
 // Every ensemble member counts as extra variables in Open-Meteo's quota, so only what the app uses:
 // cloud_cover_low is null in every ensemble (checked 2026-11-30), gusts and total cloud are not used from ensembles.

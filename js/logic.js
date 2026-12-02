@@ -650,7 +650,22 @@ export function rainWeights(stats, { minEvents = 5, k = 0.5 } = {}) {
 // (code 45/48 or visibility < 1 km), low-level inversion (T925 − T2m), Fog Stability Index
 // FSI = 4·T − 2·(T850 + Td) + W850[kt] (low = risk), clear-sky night cooling, rain in the last 24 h,
 // and the depression shrinking over the last 3 h.
-export function fogFeatures(v, i, useVis = true) {
+// Cloud cover at the pressure level just above the ground (1000/975/950/925 hPa): cloud at the surface is how the NOAA
+// post-processor (UPP CLDRAD) recognises fog. Surface pressure from mean-sea-level pressure and elevation.
+export function nearSurfaceCloud(v, i, elev) {
+  const pmsl = v.pressure_msl?.[i];
+  const psfc = pmsl != null ? pmsl * Math.exp(-(elev ?? 0) / 8434) : 1013.25 * Math.exp(-(elev ?? 0) / 8434);
+  for (const lvl of [1000, 975, 950, 925]) {
+    if (lvl < psfc - 3) { const c = v['cloud_cover_' + lvl + 'hPa']?.[i]; return c == null ? null : { level: lvl, cover: c }; }
+  }
+  return null;
+}
+
+// Gultepe et al. (2006, 2009) RH-based visibility fit (FRAM): Vis[km] = −41.5·ln(RH[%]) + 192.3, for RH > 30%.
+// Even at 100% it gives ~1.2 km, so humidity alone marks mist, not fog: used as a graded humidity term.
+export function visFromRH(rh) { return rh == null || rh <= 30 ? null : -41.5 * Math.log(rh) + 192.3; }
+
+export function fogFeatures(v, i, useVis = true, elev = null) {
   const g = k => (v[k] ? v[k][i] ?? null : null);
   const t = g('temperature_2m'), td = g('dew_point_2m'), rh = g('relative_humidity_2m'), w = g('wind_speed_10m');
   if (t == null || (td == null && rh == null)) return null;
@@ -665,10 +680,11 @@ export function fogFeatures(v, i, useVis = true) {
   if (dd != null && i >= 3 && v.temperature_2m?.[i - 3] != null && v.dew_point_2m?.[i - 3] != null) trend = (v.temperature_2m[i - 3] - v.dew_point_2m[i - 3]) - dd;
   return {
     dd, rh, wind: w, direct: code === 45 || code === 48 || (vis != null && vis < 1000),
-    drizzle: classifyPrecip(g('precipitation'), code, dd, rh, w) === 'drizzle',
+    drizzle: classifyPrecip(g('precipitation'), code, dd, rh, w, vis) === 'drizzle',
     inversion: t925 != null ? t925 - t : null,
     fsi: t850 != null && td != null ? 4 * t - 2 * (t850 + td) + (w850 != null ? w850 / 1.852 : 0) : null,
     clearNight: night && mid != null && high != null ? (mid + high) / 2 < 30 : null,
+    surfCloud: nearSurfaceCloud(v, i, elev)?.cover ?? null,
     rain24, trend,
   };
 }
@@ -680,7 +696,8 @@ export function fogProb(f) {
   if (!f) return null;
   const parts = {
     sat: f.dd != null ? clamp01((3 - f.dd) / 3) : f.rh != null ? clamp01((f.rh - 90) / 10) : 0,
-    humid: f.rh != null ? clamp01((f.rh - 85) / 15) : 0,
+    humid: f.rh != null ? clamp01((5 - visFromRH(f.rh)) / 4) : 0, // 0 at ~90% RH (5 km), ~1 at 100% (1.2 km)
+    lowlevel: f.surfCloud != null ? clamp01((f.surfCloud - 50) / 45) : 0,
     calm: f.wind != null ? (f.wind <= 7 ? 1 : f.wind >= 20 ? -1 : clamp01((15 - f.wind) / 8)) : 0,
     inversion: f.inversion != null ? Math.max(-1, Math.min(1, f.inversion / 3)) : 0,
     fsi: f.fsi != null ? clamp01((55 - f.fsi) / 24) : 0,
@@ -690,7 +707,7 @@ export function fogProb(f) {
     direct: f.direct ? 1 : 0,
     drizzle: f.drizzle ? 1 : 0,
   };
-  const z = -6 + 1.5 * parts.drizzle + 3 * parts.sat + 1.5 * parts.humid + 1.2 * parts.calm + 1 * parts.inversion + 1 * parts.fsi
+  const z = -6 + 2 * parts.lowlevel + 1.5 * parts.drizzle + 3 * parts.sat + 1.5 * parts.humid + 1.2 * parts.calm + 1 * parts.inversion + 1 * parts.fsi
     + 0.8 * parts.cooling + 0.5 * parts.wet + 0.5 * parts.trend + 4.5 * parts.direct;
   return { p: 100 / (1 + Math.exp(-z)), parts };
 }
@@ -710,7 +727,7 @@ export function memberFog(m, i, th = FOG_DEFAULTS) {
   const code = g('weather_code'), vis = g('visibility'), t = g('temperature_2m'), td = g('dew_point_2m'), rh = g('relative_humidity_2m'), w = g('wind_speed_10m');
   if (code == null && vis == null && t == null) return null;
   if (code === 45 || code === 48 || (vis != null && vis < 1000)) return 1;
-  if (classifyPrecip(g('precipitation'), code, t != null && td != null ? t - td : null, rh, w) === 'drizzle') return 1;
+  if (classifyPrecip(g('precipitation'), code, t != null && td != null ? t - td : null, rh, w, vis) === 'drizzle') return 1;
   return t != null && td != null && rh != null && t - td <= th.spread && rh >= th.rh && (w == null || w <= th.wind) ? 1 : 0;
 }
 
@@ -720,9 +737,13 @@ export function memberFog(m, i, th = FOG_DEFAULTS) {
 // a foggy, dry day (seen 2026-12-02). One hour of one model or member is classed as:
 //   'none' (< 0.1 mm), 'drizzle' (the model's own drizzle codes 51–57, or light precipitation < 0.3 mm/h in saturated,
 //   calm air: dew-point depression ≤ 1.5° and RH ≥ 95%, wind ≤ 15 km/h), otherwise 'rain'.
-export function classifyPrecip(p, code, dd, rh, wind) {
+// A model visibility below 1 km goes with the precipitation being fog, not rain: in the NOAA post-processor (UPP
+// CALVIS, Stoelinga & Warner) rain extinction is beta = 2.24·C^0.75 km⁻¹, which for 0.3–0.5 mm/h leaves 15–25 km of
+// visibility; sub-km visibility comes from cloud water at the surface (beta = 144.7·C^0.88), i.e. fog.
+export function classifyPrecip(p, code, dd, rh, wind, vis = null) {
   if (p == null) return null;
   if (p < 0.1) return 'none';
+  if (vis != null && vis < 1000 && p < 2) return 'drizzle';
   if (code != null && code >= 51 && code <= 57) return 'drizzle';
   const saturatedCalm = dd != null && dd <= 1.5 && rh != null && rh >= 95 && (wind == null || wind <= 15);
   if (p < 0.3 && saturatedCalm) return 'drizzle';
@@ -735,7 +756,7 @@ export function precipClasses(m) {
   if (!p) return null;
   return p.map((v, i) => {
     const t = m.temperature_2m?.[i], td = m.dew_point_2m?.[i];
-    return classifyPrecip(v, m.weather_code?.[i] ?? null, t != null && td != null ? t - td : null, m.relative_humidity_2m?.[i] ?? null, m.wind_speed_10m?.[i] ?? null);
+    return classifyPrecip(v, m.weather_code?.[i] ?? null, t != null && td != null ? t - td : null, m.relative_humidity_2m?.[i] ?? null, m.wind_speed_10m?.[i] ?? null, m.visibility?.[i] ?? null);
   });
 }
 
@@ -763,4 +784,17 @@ export function radarWeight(ev, hoursAhead) {
   if (hoursAhead >= eta) return 0;
   const fade = hoursAhead <= 2 ? 1 : hoursAhead >= 6 ? 0 : (6 - hoursAhead) / 4;
   return Math.max(0, Math.min(1, fade));
+}
+
+
+// Hours with fog chance at or above `thr`, as contiguous windows [{ from, to, peak }] (row objects with t and fog).
+export function fogWindows(rows, thr = 50) {
+  const out = [];
+  let cur = null;
+  for (const r of rows) {
+    if ((r.fog ?? 0) >= thr) { if (!cur) cur = { from: r.t, to: r.t, peak: r.fog }; else { cur.to = r.t; cur.peak = Math.max(cur.peak, r.fog); } }
+    else if (cur) { out.push(cur); cur = null; }
+  }
+  if (cur) out.push(cur);
+  return out;
 }
