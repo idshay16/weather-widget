@@ -9,14 +9,17 @@
 <meta name="color-scheme" content="light dark">
 <title>תחזית לנקודה</title>
 <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
-<link rel="stylesheet" href="css/app.css?v=202612021955">
+<link rel="stylesheet" href="css/app.css?v=202612030510">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='3' fill='%232c5d8a'/%3E%3Ccircle cx='8' cy='8' r='6.5' fill='none' stroke='%232c5d8a' stroke-width='1.2'/%3E%3C/svg%3E">
 </head>
 <body>
 <header class="top">
   <div class="wrap">
     <div class="top-row">
-      <div class="mark"><span class="pin" aria-hidden="true"></span>תחזית לנקודה</div>
+      <div class="brand">
+        <div class="mark"><span class="pin" aria-hidden="true"></span>תחזית לנקודה</div>
+        <p class="credit">פותח על ידי צוות פיתוח פלגת מלאר 8460</p>
+      </div>
       <button type="button" class="help-btn" data-help="start" aria-label="עזרה: איך מתחילים">?</button>
     </div>
     <form id="loc-form" class="loc" autocomplete="off">
@@ -124,6 +127,7 @@
 <footer class="wrap foot">
   <p>תחזית: <a href="https://open-meteo.com/" rel="noopener noreferrer">Open-Meteo</a> (CC BY 4.0). מכ״ם: <a href="https://www.rainviewer.com/" rel="noopener noreferrer">RainViewer</a>. מפה: © <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">OpenStreetMap</a></p>
   <p>המיקום לא נשמר ונשלח רק לשירות התחזית. לשירותי המפה והמכ״ם נשלח רק האזור שמוצג על המסך</p>
+  <p class="credit-foot">פותח על ידי צוות פיתוח פלגת מלאר 8460</p>
   <p class="version">גרסה <bdi id="version" dir="ltr">–</bdi></p>
 </footer>
 
@@ -133,6 +137,6 @@
 </dialog>
 
 <script src="vendor/leaflet/leaflet.js"></script>
-<script type="module" src="js/app.js?v=202612021955"></script>
+<script type="module" src="js/app.js?v=202612030510"></script>
 </body>
 </html>

@@ -359,3 +359,8 @@ h2, .sec-head h2, .viz h2 { margin: 24px 0 8px; }
 .dd-note { display: block; width: 100%; font-size: 13px; line-height: 20px; color: var(--muted); }
 .fog-win { display: block; width: 100%; }
 .fb-wins .fog-win { display: inline; margin-inline-start: 8px; }
+
+/* ---------- credit ---------- */
+.brand { display: grid; gap: 2px; }
+.credit { margin: 0; padding-inline-start: 20px; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--accent); }
+.foot .credit-foot { margin: 12px 0 4px; font-size: 14px; font-weight: 500; color: var(--text); }

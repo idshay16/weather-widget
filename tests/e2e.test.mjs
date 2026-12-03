@@ -64,6 +64,8 @@ test('one field: paste a location and the forecast loads', async () => {
   assert.match(await p.textContent('#tab-summary'), /הדבק קואורדינטות/);
   assert.equal(await p.getAttribute('meta[name="robots"]', 'content'), 'noindex, nofollow');
   assert.equal(await p.locator('[role="tab"]').count(), 4);
+  assert.equal(await p.textContent('.top .credit'), 'פותח על ידי צוות פיתוח פלגת מלאר 8460');
+  assert.ok(await p.isVisible('.top .credit'), 'credit visible at the top');
   assert.match(await p.textContent('#version'), /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/, 'version shown in the footer');
 
   await p.fill('#loc-input', '95, 10');
