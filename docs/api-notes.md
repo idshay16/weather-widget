@@ -168,7 +168,7 @@ cloud < 30%), rain ≥ 1 mm in the last 24 h, and the depression shrinking over 
 literature's qualitative guidance so that a saturated calm clear night under an inversion gives ~95%, saturation alone
 ~20% and a dry clear night ~5%. `fogTiming` lets each hour borrow 75% / 50% of its neighbours' value (models start fog
 late and clear it early). Ensembles add the weighted share of members saturating with light wind (or code 45/48).
-Shown value = 60% models + 40% ensemble. Not verified against fog observations (no airport near the user's points).
+Shown value = 30% models + 70% ensemble (was 60/40; changed 2026-12-03 after the site showed 64% during real fog). Not verified against fog observations (no airport near the user's points).
 The 925/850 hPa variables add three variables to each deterministic request.
 
 ## Radar as its own feature (2026-12-02)

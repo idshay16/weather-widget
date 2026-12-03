@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612030523';
-import { parseLocation } from './location.js?v=202612030523';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612030523';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612030523';
-import { helpBtn, initHelp } from './help.js?v=202612030523';
+import * as L from './logic.js?v=202612030541';
+import { parseLocation } from './location.js?v=202612030541';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612030541';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612030541';
+import { helpBtn, initHelp } from './help.js?v=202612030541';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612030523';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612030523';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612030541';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612030541';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -350,7 +350,8 @@ function compute() {
   const ensT = L.fogTiming(rows.map(r => r.fogEns));
   rows.forEach((r, k) => {
     r.fogEns = ensT[k];
-    const base = r.fogDet != null && r.fogEns != null ? 0.6 * r.fogDet + 0.4 * r.fogEns : r.fogDet ?? r.fogEns;
+    // mainly the ensemble (~170 runs saturating or not), the deterministic models' fog score as the smaller part
+    const base = r.fogDet != null && r.fogEns != null ? FOG_W_DET * r.fogDet + FOG_W_ENS * r.fogEns : r.fogDet ?? r.fogEns;
     r.fogModel = base;
     r.fog = base == null ? (r.fogRadar ? r.fogRadar : null) : 100 * (1 - (1 - base / 100) * (1 - (r.fogRadar || 0) / 100)); // either signal
   });
@@ -509,7 +510,8 @@ function sliceWindow(D, hours) {
 
 function staleNote(stale) { return stale ? '<p class="msg warn">הנתונים ישנים. לחץ "רענן" למעלה</p>' : ''; }
 const fogOf = r => r.fog ?? null;
-const FOG_YES = 65, FOG_MAYBE = 30; // 65%+ = fog expected (very likely), 30–65% = possible
+const FOG_YES = 65, FOG_MAYBE = 30;
+const FOG_W_ENS = 0.7, FOG_W_DET = 0.3; // fog chance: mainly ensemble, user's call after a 64% reading during real fog (2026-12-03) // 65%+ = fog expected (very likely), 30–65% = possible
 
 // "ה׳ 03:00–08:00" (HTML): times isolated left-to-right so the range does not flip in RTL text; both ends get the
 // weekday only when the window crosses midnight.
@@ -664,8 +666,8 @@ function fogBreakdown(r, defs, windowsLine = '') {
     ${windowsLine ? `<p class="fb-title fb-wins">${windowsLine}</p>` : ''}
     <p class="fb-title">השיא: <b>${bdi(pct(r.fog), true)}</b> ${esc(atTime(r.t))}</p>
     <ul class="fb-list">
-      ${row('מודלים · 60%', r.fogDet, true)}
-      ${r.fogEns != null ? row('אנסמבל · 40%', r.fogEns, true) : ''}
+      ${row('מודלים · ' + Math.round(FOG_W_DET * 100) + '%', r.fogDet, true)}
+      ${r.fogEns != null ? row('אנסמבל · ' + Math.round(FOG_W_ENS * 100) + '%', r.fogEns, true) : ''}
       ${r.fogRadar ? row('גשם חלש במודלים, המכ״ם יבש', r.fogRadar, true) : ''}
     </ul>
     ${r.fogSignals.length ? `<p class="fb-sub">מה מוביל לזה</p><ul class="chips">${r.fogSignals.map(k => `<li>${esc(FOG_SIGNALS[k])}</li>`).join('')}</ul>` : ''}
