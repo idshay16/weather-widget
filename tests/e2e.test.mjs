@@ -67,7 +67,7 @@ test('one field: paste a location and the forecast loads', async () => {
   assert.equal(await p.title(), 'מזה מז״א');
   assert.match(await p.textContent('.top .mark'), /מזה מז״א/);
   assert.equal(await p.textContent('.top .credit a'), 'פותח על ידי צוות פיתוח פלגת מלאר 8460');
-  assert.equal(await p.textContent('.top .credit .credit-not'), 'ולגמרי לא על ידי צק״פ אלפא');
+  assert.equal(await p.textContent('.top .credit .credit-not'), 'ובכלל לא על ידי צק״פ אלפא');
   assert.ok(await p.isVisible('.top .credit'), 'credit visible at the top');
   assert.equal(await p.getAttribute('.top .credit a', 'href'), 'https://www.youtube.com/watch?v=dQw4w9WgXcQ');
   assert.match(await p.textContent('#version'), /^\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}$/, 'version shown in the footer');
