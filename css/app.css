@@ -366,3 +366,4 @@ h2, .sec-head h2, .viz h2 { margin: 24px 0 8px; }
 .foot .credit-foot { margin: 12px 0 4px; font-size: 14px; font-weight: 500; color: var(--text); }
 .credit a, .credit-foot a { color: inherit; text-decoration: none; }
 .credit a:hover, .credit-foot a:hover { text-decoration: underline; }
+.foot .egg { margin: 20px 0 0; font-size: 10px; line-height: 14px; color: var(--muted); opacity: 0.45; text-align: end; }

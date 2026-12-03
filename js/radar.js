@@ -5,8 +5,8 @@
 // until the user picks one. With a point: distance rings, nearest rain, motion measured from the radar frames, and the
 // wind at cloud level (700 hPa) from Open-Meteo for that point, as a second estimate of where rain will move.
 // What leaves the browser: map/radar tile coordinates of the area on screen; the point only to Open-Meteo for the wind.
-import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, nearestEchoInSector, compassHe, dropPersistent } from './logic.js?v=202612030521';
-import { request, buildUrl } from './api.js?v=202612030521';
+import { lonLatToPx, kmPerPx, echoGrid, bestShift, motionFrom, nearestEcho, nearestEchoInSector, compassHe, dropPersistent } from './logic.js?v=202612030523';
+import { request, buildUrl } from './api.js?v=202612030523';
 
 const MAPS_URL = 'https://api.rainviewer.com/public/weather-maps.json';
 const POINT_Z = 7, WORLD = { center: [30, 20], z: 3 };
