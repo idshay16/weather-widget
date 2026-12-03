@@ -1,6 +1,6 @@
 // Network layer: hosts, keys, retries, rate limiting. Keys live in memory unless the user
 // opts in to localStorage; they never appear in the page URL, logs or error messages.
-import { HOSTS } from './config.js?v=202612030634';
+import { HOSTS } from './config.js?v=202612031150';
 
 export const keys = { om: '', ims: '' };
 const cache = new Map();
@@ -57,7 +57,7 @@ export async function request(url, { headers = {}, timeout = 25000, useCache = t
         clearTimeout(timer);
         // Dropped connections happen (seen live on previous-runs-api) and the browser reports them
         // as CORS failures, so retry those a couple of times before giving up.
-        if (attempt < Math.min(retries, 2)) { await sleep(1500 * 2 ** attempt); continue; }
+        if (attempt < Math.min(retries, 2) && navigator.onLine !== false) { await sleep(1500 * 2 ** attempt); continue; } // offline: no point retrying
         const msg = e.name === 'AbortError' ? 'תם הזמן' : 'שגיאת רשת או CORS';
         return { ok: false, status: 0, json: null, ms: performance.now() - t0, error: msg };
       }

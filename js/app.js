@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612030634';
-import { parseLocation } from './location.js?v=202612030634';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612030634';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612030634';
-import { helpBtn, initHelp } from './help.js?v=202612030634';
+import * as L from './logic.js?v=202612031150';
+import { parseLocation } from './location.js?v=202612031150';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612031150';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612031150';
+import { helpBtn, initHelp } from './help.js?v=202612031150';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612030634';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612030634';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612031150';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612031150';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -18,7 +18,7 @@ const AGREE = { high: 'הסכמה גבוהה', medium: 'הסכמה בינוני�
 
 const store = {
   get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage blocked */ } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; /* storage blocked or full */ } },
   del(k) { try { localStorage.removeItem(k); } catch { /* storage blocked */ } },
 };
 
@@ -29,7 +29,7 @@ const S = {
   fc: new Map(), en: new Map(), log: [], coverage: new Map(), // per location, memory only
   invalid: new Set(store.get('invalidModels') || []), enIds: store.get('ensembleIds') || {},
   fog: { ...L.FOG_DEFAULTS }, verify: null, auto: true, verifying: false, win: 48, lastUpdate: null, busy: false,
-  imported: [], open: new Set(), status: null, avail: 0,
+  imported: [], open: new Set(), status: null, avail: 0, keepLast: store.get('keepLast') ?? true,
 };
 
 // ---------- location ----------
@@ -98,7 +98,13 @@ function logRow(row) { S.log.push(row); renderLog(); }
 async function refresh() {
   if (!S.loc) { $('#loc-input').focus(); return; }
   if (S.busy) return;
-  S.busy = true; S.log = []; S.fc.clear(); S.en.clear();
+  if (navigator.onLine === false) { // no connection: keep what is on screen, say from when
+    if (S.fc.size && S.lastUpdate) setStatus('warn', (S.label ? esc(S.label) + ' · ' : '') + 'אין חיבור · מציג נתונים מ-' + bdi(S.lastUpdate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })));
+    else setStatus('err', 'אין חיבור לאינטרנט');
+    return;
+  }
+  S.busy = true; S.log = [];
+  S.nextFc = new Map(); S.nextEn = new Map(); // new data lands here; what is on screen stays until it has arrived
   setStatus('', 'מושך תחזית…');
   renderAll();
   const p = { ...baseParams(), forecast_days: S.forecastDays, past_days: S.pastDays };
@@ -117,13 +123,20 @@ async function refresh() {
   await Promise.all(jobs);
   store.set('invalidModels', [...S.invalid]);
   store.set('ensembleIds', S.enIds);
-  S.busy = false; S.lastUpdate = new Date();
+  S.busy = false;
   const okRows = S.log.filter(r => r.ok).length;
   const where = (S.label ? esc(S.label) + ' · ' : '');
-  if (okRows) setStatus('', where + 'עודכן ב-' + bdi(S.lastUpdate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })) + ' · ' + bdi(okRows) + ' מקורות');
-  else setStatus('err', 'לא התקבלו נתונים. בדוק את החיבור לאינטרנט ונסה שוב');
+  const hhmm = d => bdi(d.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' }));
+  if (okRows) {
+    S.fc = S.nextFc; S.en = S.nextEn; S.lastUpdate = new Date();
+    setStatus('', where + 'עודכן ב-' + hhmm(S.lastUpdate) + ' · ' + bdi(okRows) + ' מקורות');
+  } else if (S.fc.size && S.lastUpdate) {
+    // no connection (or the service is down): keep showing the last data, from the current hour on
+    setStatus('warn', where + (navigator.onLine === false ? 'אין חיבור' : 'לא התקבלו נתונים חדשים') + ' · מציג נתונים מ-' + hhmm(S.lastUpdate));
+  } else setStatus('err', 'לא התקבלו נתונים. בדוק את החיבור לאינטרנט ונסה שוב');
+  S.nextFc = S.nextEn = null;
   updateCost();
-  if (okRows) checkRadar();
+  if (okRows) { checkRadar(); saveLast(); }
   if (okRows && (!S.verify || S.verify.key !== locKey())) setTimeout(() => runVerification({ auto: true }), 0); // once per location per session
   updateCost();
   renderAll();
@@ -139,6 +152,38 @@ async function checkRadar() {
     S.radarEv = ev ? { ...ev, key } : null;
     renderAll();
   } catch { /* radar unavailable: forecast stays model-only */ }
+}
+
+// ---------- last search, kept on this device ----------
+// The last location and its fetched forecast, so the next visit shows it at once. On by default (asked for), can be
+// turned off and wiped in settings. Lives only in this browser's localStorage, never in the URL or on a server.
+const LAST_KEY = 'lastForecast', LAST_MAX_AGE = 30 * 60e3;
+function saveLast() {
+  if (!S.keepLast || !S.loc) return;
+  const fc = [...S.fc].map(([id, m]) => [id, { times: m.times, v: m.v, meta: m.meta, label: m.label, step: m.step }]);
+  const en = [...S.en].map(([k, m]) => [k, { times: m.times, members: [...m.members], meta: m.meta, label: m.label, id: m.id, step: m.step }]);
+  // accuracy check summary (weights, bias, range) without the raw observation series
+  const V = S.verify && S.verify.key === locKey() ? { ...S.verify, obsT: undefined, obsP: undefined, obsN: S.verify.obsT?.size ?? S.verify.obsN, log: [] } : null;
+  const snap = { v: 1, at: S.lastUpdate?.getTime() || Date.now(), loc: S.loc, label: S.label, forecastDays: S.forecastDays, fc, en, verify: V };
+  if (!store.set(LAST_KEY, snap)) store.set(LAST_KEY, { ...snap, en: [] }); // too big for storage: keep the models without ensembles
+}
+function loadLast() {
+  if (!S.keepLast) return false;
+  const snap = store.get(LAST_KEY);
+  if (!snap || snap.v !== 1 || !snap.loc) return false;
+  S.loc = snap.loc; S.label = snap.label || '';
+  S.fc = new Map(snap.fc.map(([id, m]) => [id, m]));
+  S.en = new Map(snap.en.map(([k, m]) => [k, { ...m, members: new Map(m.members) }]));
+  S.lastUpdate = new Date(snap.at);
+  S.verify = snap.verify ? { ...snap.verify, at: new Date(snap.verify.at) } : null;
+  $('#loc-input').value = S.loc.lat + ', ' + S.loc.lon;
+  $('#loc-label').value = S.label;
+  const age = Date.now() - snap.at;
+  setStatus('', (S.label ? esc(S.label) + ' · ' : '') + 'נתונים שמורים מ-' + bdi(S.lastUpdate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })));
+  renderAll();
+  if (age > LAST_MAX_AGE) refresh(); // older than 30 minutes: fetch fresh data now that the page is open
+  else checkRadar();                   // fresh: only the radar check (RainViewer, not the forecast quota)
+  return true;
 }
 
 function missingVars(v, requested) {
@@ -159,7 +204,7 @@ function takeForecast(id, label, r) {
     }
     S.coverage.set('f:' + id, true);
     m.label = label; m.step = L.stepHours(m);
-    S.fc.set(id, m);
+    S.nextFc.set(id, m);
     Object.assign(row, { ok: true, rows: m.times.length, missing: [...missingVars(m.v, r.vars), ...r.dropped], step: m.step, elevation: ds.meta.elevation });
   } catch (e) { row.note = e.message; }
   logRow(row);
@@ -186,7 +231,7 @@ async function fetchEnsemble(key, p) {
       if (!anyT) { S.coverage.set('e:' + key, false); row.note = 'אין כיסוי לנקודה'; logRow(row); return; }
       S.enIds[key] = id; S.coverage.set('e:' + key, true);
       m.label = def.label; m.id = id; m.step = L.stepHours(m);
-      S.en.set(key, m);
+      S.nextEn.set(key, m);
       const first = [...m.members.values()][0];
       Object.assign(row, { ok: true, rows: m.times.length, members: m.members.size, missing: [...missingVars(first, r.vars), ...r.dropped], step: m.step });
     } catch (e) { row.note = e.message; }
@@ -733,6 +778,7 @@ async function runVerification({ auto = false } = {}) {
   S.verifying = false;
   if (locKey() !== key) return; // location changed meanwhile
   S.verify = out;
+  saveLast();
   updateCost();
   if (auto && S.lastUpdate) setStatus('', $('#status').innerHTML.replace(/ · בודק דיוק…$/, ''));
   renderAll();
@@ -745,10 +791,10 @@ function renderVerify() {
   const name = id => esc(S.fc.get(id)?.label || id);
   let html = `<p class="muted">כמה כל מודל צדק בחודש האחרון במיקום הזה, מול ERA5 (שחזור מזג האוויר ברזולוציה של כ-30 ק״מ). הבדיקה רצה אוטומטית פעם אחת לכל מיקום</p>`;
   if (!V) html += `<p class="muted">${S.verifying ? 'בודק…' : ''}</p><button type="button" id="verify-run" class="btn" ${S.verifying ? 'disabled' : ''}>בדוק עכשיו</button>`;
-  else if (!V.obsT.size) html += `<p class="msg err">לא התקבלו נתוני ייחוס</p><button type="button" id="verify-run" class="btn">נסה שוב</button>`;
+  else if (!(V.obsT?.size ?? V.obsN)) html += `<p class="msg err">לא התקבלו נתוני ייחוס</p><button type="button" id="verify-run" class="btn">נסה שוב</button>`;
   else {
     const b1 = V.blend[1];
-    html += `<p class="msg ok">ייחוס: ERA5 · ${bdi(V.obsT.size)} שעות</p>`;
+    html += `<p class="msg ok">ייחוס: ERA5 · ${bdi(V.obsT?.size ?? V.obsN)} שעות</p>`;
     if (b1?.enough) html += `
       <dl class="facts verify-facts">
         <div><dt>התחזית המשולבת, יום אחד מראש</dt><dd>שגיאה ממוצעת <b>${bdi(n1(b1.maeBlend) + '°')}</b> · המודל הבודד הטוב ביותר: ${name(b1.best?.id)} ${bdi(n1(b1.best?.mae) + '°')}</dd></div>
@@ -872,6 +918,9 @@ function showVersion() {
 
 function init() {
   showVersion();
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || /^(localhost|127\.0\.0\.1)$/.test(location.hostname))) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // the connection coming back: refresh if the data is old
+  window.addEventListener('online', () => { if (S.loc && (!S.lastUpdate || Date.now() - S.lastUpdate > LAST_MAX_AGE)) refresh(); });
   initTabs();
   initHelp();
   const saved = store.get('savedLocations');
@@ -937,9 +986,15 @@ function init() {
   $('#export-csv').addEventListener('click', () => download('forecast.csv', L.toCSV(exportRows()), 'text/csv'));
   $('#export-json').addEventListener('click', () => download('forecast.json', JSON.stringify(exportRows(), null, 1), 'application/json'));
 
-  // shared link: read once, then strip it from the address bar
+  // last search on this device
+  $('#keep-last').checked = S.keepLast;
+  $('#keep-last').addEventListener('change', e => { S.keepLast = e.target.checked; store.set('keepLast', S.keepLast); if (S.keepLast) saveLast(); else store.del(LAST_KEY); });
+  $('#forget-last').addEventListener('click', () => { store.del(LAST_KEY); $('#forget-last').textContent = 'נמחק'; setTimeout(() => { $('#forget-last').textContent = 'מחק את החיפוש האחרון'; }, 1500); });
+
+  // shared link: read once, then strip it from the address bar; otherwise show the last search
   const m = location.hash.match(/loc=([^&]+)/);
   if (m) { const r = parseLocation(decodeURIComponent(m[1])); history.replaceState(null, '', location.pathname + location.search); if (r.ok) setLocation({ lat: r.lat, lon: r.lon }); }
+  else loadLast();
 
   updateCost();
   renderAll();

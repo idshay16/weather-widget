@@ -219,3 +219,12 @@ and from search snippets cross-checked between sources:
   although RainViewer's coverage map marks the whole north as covered. Likely beam overshoot of low-cloud rain far from
   the radar and behind terrain. So the radar-dry rule now applies only where models have RH ≥ 95% (fog plausible),
   and the radar tab notes that it can miss rain from low clouds.
+
+## Last search and offline (2026-12-03)
+
+- The last location, its fetched forecast and the accuracy-check summary are kept in localStorage (`lastForecast`;
+  ensembles dropped if storage is full). On by default at the user's request; settings can turn it off and wipe it.
+  On the next visit it is shown at once (summary from the current hour); if older than 30 minutes and online, it is
+  refreshed. A refresh fetches into new maps and swaps only on success, so a failed refresh keeps the data on screen.
+- `sw.js` keeps the app shell: same-origin GETs are network-first with the copy kept, served from cache when offline.
+  APIs and tiles are not cached by it. After one online visit the site opens with no connection.

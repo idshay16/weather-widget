@@ -264,3 +264,55 @@ test('forecast uses the radar now: rain on its way vs no rain (light model rain 
     await ctx.close();
   }
 });
+
+test('last search is kept on this device: reload shows it at once without new forecast requests', async () => {
+  const { p, ctx, errors, calls } = await page();
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await done(p);
+  await p.waitForFunction(() => /ייחוס: ERA5/.test(document.querySelector('#models-verify').textContent), null, { timeout: 60000 });
+  const forecastCalls = () => calls.filter(u => /open-meteo/.test(u) && !/wind_speed_700hPa/.test(u)).length;
+  const before = forecastCalls();
+  await p.reload();
+  await p.waitForFunction(() => /נתונים שמורים/.test(document.querySelector('#status').textContent), null, { timeout: 10000 });
+  assert.equal(await p.inputValue('#loc-input'), `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  assert.match(await p.textContent('#tab-summary'), /הסכמה/, 'forecast shown from storage');
+  assert.match(await p.textContent('#models-verify'), /ייחוס: ERA5/, 'accuracy check kept too');
+  await p.waitForTimeout(500);
+  assert.equal(forecastCalls() - before, 0, 'no new forecast requests while the data is fresh');
+  // no connection: a refresh keeps the saved forecast on screen
+  await ctx.setOffline(true);
+  await p.click('#refresh');
+  await p.waitForFunction(() => /מציג נתונים מ-/.test(document.querySelector('#status').textContent), null, { timeout: 30000 });
+  assert.match(await p.textContent('#tab-summary'), /הסכמה/, 'saved forecast still shown offline');
+  await ctx.setOffline(false);
+  assert.ok(!p.url().includes('32.08'), 'nothing in the URL');
+  // turning it off wipes it
+  await p.click('#tab-settings-btn');
+  await p.click('details.fold:has(#keep-last) > summary');
+  await p.uncheck('#keep-last');
+  assert.equal(await p.evaluate(() => localStorage.getItem('lastForecast')), null);
+  await p.reload();
+  assert.equal(await p.inputValue('#loc-input'), '');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('offline: after one visit the site opens with no connection and shows the last forecast', async () => {
+  const { p, ctx, errors } = await page();
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await done(p);
+  await p.evaluate(() => navigator.serviceWorker.ready);
+  await p.reload(); // second load goes through the service worker and fills its cache
+  await p.waitForFunction(() => /נתונים שמורים|עודכן/.test(document.querySelector('#status').textContent));
+  await ctx.setOffline(true);
+  await p.reload();
+  await p.waitForFunction(() => /נתונים שמורים/.test(document.querySelector('#status').textContent), null, { timeout: 10000 });
+  assert.match(await p.textContent('#tab-summary'), /הסכמה/, 'forecast shown with no connection');
+  await p.click('#refresh');
+  assert.match(await p.textContent('#status'), /אין חיבור · מציג נתונים מ-/);
+  await ctx.setOffline(false);
+  assert.deepEqual(errors.filter(e => !/net::ERR_INTERNET_DISCONNECTED/.test(e)), []);
+  await ctx.close();
+});
