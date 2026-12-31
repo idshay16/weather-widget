@@ -326,3 +326,49 @@ test('offline: after one visit the site opens with no connection and shows the l
   assert.deepEqual(errors.filter(e => !/net::ERR_INTERNET_DISCONNECTED/.test(e)), []);
   await ctx.close();
 });
+
+test('changing the number of days fetches it at once, offers the longer ranges and is remembered', async () => {
+  const { p, ctx, errors, calls } = await page();
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await done(p);
+  await p.click('#tab-settings-btn');
+  await p.click('details.fold:has(#fdays) > summary');
+  await p.fill('#fdays', '15');
+  await p.press('#fdays', 'Tab');
+  await p.waitForFunction(() => document.querySelector('#tab-summary [data-win="168"]'), null, { timeout: 30000 });
+  assert.ok(calls.some(u => /\/v1\/ensemble/.test(u) && /forecast_days=15/.test(u)) && calls.some(u => /\/v1\/forecast/.test(u) && /forecast_days=15/.test(u)), '15 days requested');
+  await p.click('[aria-controls="tab-summary"]');
+  await p.click('#tab-summary [data-win="all"]');
+  assert.ok(await p.locator('#tab-summary .table-wrap tbody tr').count() > 14 * 24 - 1, 'full range is 15 days');
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+  const wins = await p.$$eval('#tab-summary .facts .fog-win', els => els.map(e => e.textContent.replace(/·.*/, '')));
+  assert.equal(new Set(wins).size, wins.length, 'every fog window is distinguishable (date added from a week ahead)');
+  await shot(p, 'range15');
+  await p.waitForTimeout(500);
+  const size = await p.evaluate(() => { const s = JSON.parse(localStorage.getItem('lastForecast')); return [localStorage.getItem('lastForecast').length, s.forecastDays, s.en.length]; });
+  assert.equal(size[1], 15);
+  assert.ok(size[2] > 0, 'ensembles stored too');
+  await p.reload();
+  assert.equal(await p.inputValue('#fdays'), '15', 'remembered');
+  assert.ok(await p.locator('#tab-summary [data-win="168"]').count(), 'long range offered from storage');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('daily quota used up: reported at once instead of waiting for hours, old data stays', async () => {
+  const { p, ctx, errors } = await page();
+  await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
+  await p.click('#loc-form button[type="submit"]');
+  await done(p);
+  await ctx.route(/open-meteo\.com/, r => r.fulfill({ status: 429, contentType: 'application/json',
+    headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Retry-After', 'Retry-After': '57600' }, body: '{"error":true,"reason":"Daily API request limit exceeded."}' }));
+  await p.click('#tab-settings-btn');
+  await p.click('details.fold:has(#fdays) > summary');
+  await p.fill('#fdays', '15');
+  await p.press('#fdays', 'Tab');
+  await p.waitForFunction(() => /נגמרה מכסת הבקשות/.test(document.querySelector('#status').textContent), null, { timeout: 10000 });
+  assert.match(await p.textContent('#tab-summary'), /הסכמה/, 'previous forecast still shown');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

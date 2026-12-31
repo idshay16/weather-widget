@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612310609';
-import { parseLocation } from './location.js?v=202612310609';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612310609';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612310609';
-import { helpBtn, initHelp } from './help.js?v=202612310609';
+import * as L from './logic.js?v=202612310612';
+import { parseLocation } from './location.js?v=202612310612';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612310612';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612310612';
+import { helpBtn, initHelp } from './help.js?v=202612310612';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612310609';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612310609';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612310612';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612310612';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -24,7 +24,7 @@ const store = {
 
 const S = {
   loc: null, label: '', saved: [], tzOverride: '', elevation: '', noDownscale: false, cell: 'land',
-  forecastDays: 3, pastDays: 0,
+  forecastDays: store.get('forecastDays') || 3, pastDays: 0, again: false,
   fcSel: new Set(FORECAST_MODELS.map(m => m.id)), enSel: new Set(ENSEMBLE_MODELS.filter(m => !m.optional).map(m => m.key)),
   fc: new Map(), en: new Map(), log: [], coverage: new Map(), // per location, memory only
   invalid: new Set(store.get('invalidModels') || []), enIds: store.get('ensembleIds') || {},
@@ -97,7 +97,8 @@ function logRow(row) { S.log.push(row); renderLog(); }
 
 async function refresh() {
   if (!S.loc) { $('#loc-input').focus(); return; }
-  if (S.busy) return;
+  if (S.busy) { S.again = true; return; } // settings changed or tapped again mid-fetch: run once more at the end
+  S.again = false;
   if (navigator.onLine === false) { // no connection: keep what is on screen, say from when
     if (S.fc.size && S.lastUpdate) setStatus('warn', (S.label ? esc(S.label) + ' · ' : '') + 'אין חיבור · מציג נתונים מ-' + bdi(S.lastUpdate.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })));
     else setStatus('err', 'אין חיבור לאינטרנט');
@@ -132,10 +133,12 @@ async function refresh() {
     setStatus('', where + 'עודכן ב-' + hhmm(S.lastUpdate) + ' · ' + bdi(okRows) + ' מקורות');
   } else if (S.fc.size && S.lastUpdate) {
     // no connection (or the service is down): keep showing the last data, from the current hour on
-    setStatus('warn', where + (navigator.onLine === false ? 'אין חיבור' : 'לא התקבלו נתונים חדשים') + ' · מציג נתונים מ-' + hhmm(S.lastUpdate));
-  } else setStatus('err', 'לא התקבלו נתונים. בדוק את החיבור לאינטרנט ונסה שוב');
+    setStatus('warn', where + (navigator.onLine === false ? 'אין חיבור' : S.log.some(r => r.status === 429) ? 'נגמרה מכסת הבקשות' : 'לא התקבלו נתונים חדשים') + ' · מציג נתונים מ-' + hhmm(S.lastUpdate));
+  } else if (S.log.some(r => r.status === 429)) setStatus('err', 'שירות התחזית חסם זמנית: נגמרה מכסת הבקשות. נסה מאוחר יותר, או עם פחות ימי תחזית');
+  else setStatus('err', 'לא התקבלו נתונים. בדוק את החיבור לאינטרנט ונסה שוב');
   S.nextFc = S.nextEn = null;
   updateCost();
+  if (S.again) { renderAll(); return refresh(); }
   if (okRows) { checkRadar(); saveLast(); }
   if (okRows && (!S.verify || S.verify.key !== locKey())) setTimeout(() => runVerification({ auto: true }), 0); // once per location per session
   updateCost();
@@ -429,7 +432,9 @@ function timeLabel(t, withDay = true) {
   const d = new Date(t + ':00Z');
   const hh = t.slice(11, 16);
   if (!withDay) return hh;
-  return new Intl.DateTimeFormat('he-IL', { weekday: 'short', timeZone: 'UTC' }).format(d) + ' ' + hh;
+  // a weekday alone is ambiguous from a week ahead on, so those get the date too
+  const far = d - Date.now() > 6 * 864e5 ? ` ${d.getUTCDate()}/${d.getUTCMonth() + 1}` : '';
+  return new Intl.DateTimeFormat('he-IL', { weekday: 'short', timeZone: 'UTC' }).format(d) + far + ' ' + hh;
 }
 function tempRange(r) {
   if (!r.c) return '–';
@@ -966,7 +971,13 @@ function init() {
   $('#elev').addEventListener('change', e => { S.elevation = e.target.value.trim(); clearCache(); });
   $('#nodown').addEventListener('change', e => { S.noDownscale = e.target.checked; clearCache(); });
   $('#cell').addEventListener('change', e => { S.cell = e.target.value; clearCache(); });
-  $('#fdays').addEventListener('change', e => { S.forecastDays = Math.max(1, Math.min(16, +e.target.value || 3)); e.target.value = S.forecastDays; updateCost(); });
+  $('#fdays').value = S.forecastDays;
+  $('#fdays').addEventListener('change', e => {
+    S.forecastDays = Math.max(1, Math.min(16, +e.target.value || 3)); e.target.value = S.forecastDays;
+    store.set('forecastDays', S.forecastDays);
+    updateCost();
+    if (S.loc) refresh(); // the new range needs new data
+  });
   $('#diag').addEventListener('click', runDiagnostics);
 
   // keys

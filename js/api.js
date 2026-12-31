@@ -1,6 +1,6 @@
 // Network layer: hosts, keys, retries, rate limiting. Keys live in memory unless the user
 // opts in to localStorage; they never appear in the page URL, logs or error messages.
-import { HOSTS } from './config.js?v=202612310609';
+import { HOSTS } from './config.js?v=202612310612';
 
 export const keys = { om: '', ims: '' };
 const cache = new Map();
@@ -64,8 +64,8 @@ export async function request(url, { headers = {}, timeout = 25000, useCache = t
       clearTimeout(timer);
       if (res.status === 429 && attempt < retries) {
         const ra = parseFloat(res.headers.get('Retry-After'));
-        await sleep(Number.isFinite(ra) ? ra * 1000 : 2000 * 2 ** attempt);
-        continue;
+        const wait = Number.isFinite(ra) ? ra * 1000 : 2000 * 2 ** attempt;
+        if (wait <= 65e3) { await sleep(wait); continue; } // per-minute limit: wait. Hourly or daily limit: report it
       }
       let json = null;
       try { json = await res.json(); } catch { /* not JSON */ }
