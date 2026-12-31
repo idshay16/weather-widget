@@ -1,11 +1,11 @@
-import * as L from './logic.js?v=202612031150';
-import { parseLocation } from './location.js?v=202612031150';
-import { chart, drawCharts, resetCharts } from './charts.js?v=202612031150';
-import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612031150';
-import { helpBtn, initHelp } from './help.js?v=202612031150';
+import * as L from './logic.js?v=202612310609';
+import { parseLocation } from './location.js?v=202612310609';
+import { chart, drawCharts, resetCharts } from './charts.js?v=202612310609';
+import { showRadar, resetRadar, radarEvidenceAt } from './radar.js?v=202612310609';
+import { helpBtn, initHelp } from './help.js?v=202612310609';
 import { FORECAST_MODELS, ENSEMBLE_MODELS, FORECAST_VARS, ENSEMBLE_VARS, PREV_VARS, PREV_LEADS, ICON_VIS_CUTOFF,
-  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612031150';
-import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612031150';
+  HOSTS, RAIN_THRESHOLDS, VERIFY_DAYS, IMS_ENABLED } from './config.js?v=202612310609';
+import { keys, request, fetchModel, buildUrl, redact, clearCache, testKey, imsHeaders, host, statusText } from './api.js?v=202612310609';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -626,8 +626,8 @@ function renderSummary(D) {
     <div class="sec-head charts-head">${winControl()}${helpBtn('charts')}</div>
     ${block('טמפרטורה', '', tempChartCfg(Wn.rows, false))}
     ${rainInWin ? `${ens ? block('סיכוי לגשם', '', rainProbCfg(Wn.rows)) : ''}${block('כמות משקעים', 'מ״מ לשעה, כולל טפטוף', precipChartCfg(Wn.rows))}`
-      : S.win > 24 ? `<p class="quiet-line">לא צפוי גשם ב${esc(winName(S.win))} הקרובים</p>` : ''}
-    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% ייתכן, 65% צפוי', fogCfg(Wn.rows)) + visBlock(Wn.rows) : S.win > 24 ? `<p class="quiet-line">אין סימני ערפל ב${esc(winName(S.win))} הקרובים</p>` : ''}
+      : beyondDay() ? `<p class="quiet-line">לא צפוי גשם ${esc(winName(S.win))}</p>` : ''}
+    ${fogInWin ? block('סיכוי לערפל', 'הקווים: 30% ייתכן, 65% צפוי', fogCfg(Wn.rows)) + visBlock(Wn.rows) : beyondDay() ? `<p class="quiet-line">אין סימני ערפל ${esc(winName(S.win))}</p>` : ''}
     ${asTable('הצג כטבלה', `<div class="table-wrap"><table>
       <thead><tr><th>שעה</th><th>טמפ׳</th><th>גשם</th><th>ערפל</th><th>ראות</th></tr></thead>
       <tbody>${Wn.rows.map(r => `<tr><td>${esc(timeLabel(r.t))}</td><td>${tempRange(r)}</td><td>${bdi(pct(r.rain[0] ?? r.probDet), true)}</td><td>${fogTag(fogOf(r))}</td><td>${r.vis == null ? '–' : bdi(fVis(r.vis))}</td></tr>`).join('')}</tbody>
@@ -640,7 +640,8 @@ function emptyState() {
     : `<div class="empty"><p>הדבק קואורדינטות למעלה, או לחץ "המיקום שלי"</p><p class="muted">אפשר להדביק גם קישור מ-Google Maps</p><p>${helpBtn('start')}</p></div>`;
 }
 
-function winName(h) { return h === 24 ? '24 השעות' : h === 48 ? 'יומיים' : h === 72 ? '3 הימים' : 'שבוע'; }
+function winName(h) { return h === 'all' ? 'עד סוף התחזית' : h === 168 ? 'בשבוע הקרוב' : `ב${h === 24 ? '24 השעות' : h === 48 ? 'יומיים' : '3 הימים'} הקרובים`; }
+function beyondDay() { return S.win === 'all' ? S.avail > 24 : S.win > 24; }
 // Hours from now that actually have a forecast (the fetched days start at midnight, so less than days × 24).
 function availHours(D) {
   if (!D) return 0;
@@ -649,12 +650,11 @@ function availHours(D) {
   const set = new Set(keys);
   return D.rows.filter(r => set.has(r.t) && r.c).length;
 }
-// Only ranges that are fully covered by fetched data (one hour of slack); at least the shortest one.
+// Fixed ranges shorter than the fetched data, then the full range. A range as long as the data is the full range.
+function winOptions() { return [...[24, 48, 72, 168].filter(h => h < S.avail), 'all']; }
+const WIN_LABEL = { 24: 'יום', 48: 'יומיים', 72: '3 ימים', 168: 'שבוע', all: 'טווח מלא' };
 function winControl() {
-  const opts = [24, 48, 72, 168].filter(h => h <= S.avail + 1);
-  if (!opts.length) opts.push(24);
-  if (!opts.includes(S.win)) S.win = opts[opts.length - 1];
-  return `<div class="seg" role="group" aria-label="כמה זמן קדימה">${opts.map(h => `<button type="button" data-win="${h}" aria-pressed="${String(S.win) === String(h)}">${h === 168 ? 'שבוע' : h === 24 ? 'יום' : h === 48 ? 'יומיים' : '3 ימים'}</button>`).join('')}</div>`;
+  return `<div class="seg" role="group" aria-label="כמה זמן קדימה">${winOptions().map(h => `<button type="button" data-win="${h}" aria-pressed="${S.win === h}">${WIN_LABEL[h]}</button>`).join('')}</div>`;
 }
 function lastValid(times, a) { if (!a) return null; for (let i = a.length - 1; i >= 0; i--) if (a[i] != null) return times[i]; return null; }
 
@@ -881,11 +881,11 @@ function saveKeys() {
 function renderAll() {
   const D = compute();
   S.avail = availHours(D);
-  if (S.avail && ![24, 48, 72, 168].filter(h => h <= S.avail + 1).includes(S.win)) S.win = [24, 48, 72, 168].filter(h => h <= S.avail + 1).pop() || 24;
+  if (S.avail && !winOptions().includes(S.win)) S.win = 'all';
   resetCharts();
   renderSummary(D); renderModels(D); renderVerify(); renderLog();
   $$('details[data-fold]').forEach(d => d.addEventListener('toggle', () => { d.open ? S.open.add(d.dataset.fold) : S.open.delete(d.dataset.fold); if (d.open) drawCharts(d); }));
-  $$('[data-win]').forEach(b => b.addEventListener('click', () => { S.win = +b.dataset.win; renderAll(); }));
+  $$('[data-win]').forEach(b => b.addEventListener('click', () => { S.win = b.dataset.win === 'all' ? 'all' : +b.dataset.win; renderAll(); }));
   drawCharts();
   $('#export-csv').disabled = $('#export-json').disabled = !D;
   if (!$('#tab-radar').hidden) showRadar($('#tab-radar'), S.loc, helpBtn('radar'));

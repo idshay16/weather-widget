@@ -201,15 +201,25 @@ test('range buttons only offer what the fetched data covers', async () => {
   await p.fill('#loc-input', `${NEUTRAL.lat}, ${NEUTRAL.lon}`);
   await p.click('#loc-form button[type="submit"]');
   await done(p);
-  const labels = await p.$$eval('#tab-summary [data-win]', bs => bs.map(b => +b.dataset.win));
+  const labels = await p.$$eval('#tab-summary [data-win]', bs => bs.map(b => b.dataset.win));
   const avail = await p.evaluate(() => {
     const hours = [...document.querySelectorAll('#tab-summary .table-wrap tbody tr')].length; // table shows the selected window
     return hours;
   });
   const now = new Date(), msToMidnight3 = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 3) - now.getTime();
   const maxHours = msToMidnight3 / 3.6e6 + 2; // 3 fetched days end at midnight (+ timezone slack)
-  assert.ok(labels.length >= 1 && labels.every(h => h <= maxHours + 1), `offered ${labels} with ~${Math.round(maxHours)} h of data`);
-  assert.ok(!labels.includes(168), 'no week with 3 days fetched');
+  assert.ok(labels.length >= 1 && labels.slice(0, -1).every(h => +h <= maxHours + 1), `offered ${labels} with ~${Math.round(maxHours)} h of data`);
+  assert.ok(!labels.includes('168'), 'no week with 3 days fetched');
+  assert.equal(labels.at(-1), 'all', 'full range is always offered, last');
+  const rowsNow = () => p.locator('#tab-summary .table-wrap tbody tr').count();
+  await p.click('#tab-summary [data-win="24"]');
+  const day = await rowsNow();
+  await p.click('#tab-summary [data-win="all"]');
+  const full = await rowsNow();
+  assert.equal(await p.getAttribute('#tab-summary [data-win="all"]', 'aria-pressed'), 'true');
+  assert.ok(day === 24 && full > 48 && full <= maxHours + 1, `full range shows everything fetched: ${day} -> ${full}`);
+  assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no sideways scroll');
+  await shot(p, 'range');
   assert.ok(avail > 0);
   assert.deepEqual(errors, []);
   await ctx.close();
